@@ -7,9 +7,7 @@ mod file_browser;
 mod keyboard;
 mod usb_host;
 
-use board::TICKS;
-use core::sync::atomic::Ordering;
-use cortex_m_rt::{entry, exception};
+use cortex_m_rt::entry;
 use panic_halt as _;
 use stm32f4::stm32f407::interrupt;
 use xcore407i_blinker::tusb;
@@ -47,8 +45,8 @@ fn TIM3() {
     usb_host::on_tim3_interrupt();
 }
 
-#[exception]
+#[interrupt]
 #[allow(non_snake_case)]
-fn SysTick() {
-    TICKS.fetch_add(1, Ordering::Relaxed);
+fn RTC_WKUP() {
+    board::on_rtc_wakeup_interrupt();
 }
