@@ -16,6 +16,7 @@ static MILLIS_REMAINDER_CYCLES: AtomicU32 = AtomicU32::new(0);
 #[inline]
 pub(crate) fn millis() -> u32 {
     cortex_m::interrupt::free(|_| {
+        let now = DWT::cycle_count();
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
         let delta = now.wrapping_sub(last);
@@ -89,7 +90,6 @@ pub(crate) fn on_rtc_wakeup_interrupt() {
     exti.pr().write(|w| w.pr22().set_bit());
 
     cortex_m::interrupt::free(|_| {
-        let now = DWT::cycle_count();
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
         let delta = now.wrapping_sub(last);
