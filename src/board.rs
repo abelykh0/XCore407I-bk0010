@@ -19,10 +19,14 @@ pub(crate) fn millis() -> u32 {
         let now = DWT::cycle_count();
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
-        let delta = now.wrapping_sub(last) as u64 + remainder as u64;
+        let delta = now.wrapping_sub(last);
+        let whole_ms = delta / CYCLES_PER_MILLISECOND;
+        let partial_cycles = delta % CYCLES_PER_MILLISECOND + remainder;
+        let additional_ms = partial_cycles / CYCLES_PER_MILLISECOND;
         MILLIS_BASE
             .load(Ordering::Relaxed)
-            .wrapping_add((delta / CYCLES_PER_MILLISECOND as u64) as u32)
+            .wrapping_add(whole_ms)
+            .wrapping_add(additional_ms)
     })
 }
 
@@ -87,13 +91,16 @@ pub(crate) fn on_rtc_wakeup_interrupt() {
         let now = DWT::cycle_count();
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
-        let total = now.wrapping_sub(last) as u64 + remainder as u64;
+        let delta = now.wrapping_sub(last);
+        let whole_ms = delta / CYCLES_PER_MILLISECOND;
+        let partial_cycles = delta % CYCLES_PER_MILLISECOND + remainder;
+        let additional_ms = partial_cycles / CYCLES_PER_MILLISECOND;
         MILLIS_BASE.fetch_add(
-            (total / CYCLES_PER_MILLISECOND as u64) as u32,
+            whole_ms.wrapping_add(additional_ms),
             Ordering::Relaxed,
         );
         MILLIS_REMAINDER_CYCLES.store(
-            (total % CYCLES_PER_MILLISECOND as u64) as u32,
+            partial_cycles % CYCLES_PER_MILLISECOND,
             Ordering::Relaxed,
         );
         MILLIS_LAST_CYCLE.store(now, Ordering::Relaxed);
@@ -118,7 +125,7 @@ pub extern "C" fn bk_rtc_unix_millis() -> u32 {
     xcore407i_blinker::rtc::unix_time_millis(rtc)
 }
 
-/// Set a simple preemption-priority grouping and the system-handler priorities.
+/// Set the NVIC preemption-priority grouping.
 /// STM32F407 implements four priority bits, stored in the upper nibble.
 pub(crate) fn configure_exception_priorities(scb: &mut SCB) {
     const SCB_AIRCR: *mut u32 = 0xE000_ED0C as *mut u32;
