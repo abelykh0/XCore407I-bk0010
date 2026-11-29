@@ -1,17 +1,109 @@
-use cortex_m::peripheral::{scb::SystemHandler, NVIC, SCB};
+use cortex_m::peripheral::{DWT, NVIC, SCB};
+use core::sync::atomic::{AtomicU32, Ordering};
 use stm32f4::stm32f407::interrupt;
 use stm32f4xx_hal::gpio::{GpioExt, PinState, Pull, Speed};
 use stm32f4xx_hal::pac;
 
-const SYSTICK_PRIORITY: u8 = 1;
-pub(crate) static TICKS: core::sync::atomic::AtomicU32 =
-    core::sync::atomic::AtomicU32::new(0);
+const RTC_WKUP_PRIORITY: u8 = 14;
+const CYCLES_PER_MILLISECOND: u32 = SYSTEM_CORE_CLOCK_HZ / 1_000;
 
-// TinyUSB's no-RTOS time source. SysTick increments TICKS once per millisecond.
+static MILLIS_BASE: AtomicU32 = AtomicU32::new(0);
+static MILLIS_LAST_CYCLE: AtomicU32 = AtomicU32::new(0);
+static MILLIS_REMAINDER_CYCLES: AtomicU32 = AtomicU32::new(0);
+
+/// Read a continuous 32-bit millisecond clock derived from DWT CYCCNT.
+/// RTC_WKUP extends the 32-bit DWT counter once per second.
+#[inline]
+pub(crate) fn millis() -> u32 {
+    cortex_m::interrupt::free(|_| {
+        let now = DWT::cycle_count();
+        let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
+        let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
+        let delta = now.wrapping_sub(last) as u64 + remainder as u64;
+        MILLIS_BASE
+            .load(Ordering::Relaxed)
+            .wrapping_add((delta / CYCLES_PER_MILLISECOND as u64) as u32)
+    })
+}
+
+/// Configure RTC_WKUP at 1 Hz as the DWT counter-extension interrupt.
+/// The existing RTC calendar and LSE prescalers are not changed.
+pub(crate) fn initialize_millis_timebase(rtc: &pac::RTC, nvic: &mut NVIC) -> bool {
+    cortex_m::interrupt::free(|_| {
+        MILLIS_BASE.store(0, Ordering::Relaxed);
+        MILLIS_REMAINDER_CYCLES.store(0, Ordering::Relaxed);
+        MILLIS_LAST_CYCLE.store(DWT::cycle_count(), Ordering::Relaxed);
+    });
+
+    rtc.wpr().write(|w| unsafe { w.bits(0xca) });
+    rtc.wpr().write(|w| unsafe { w.bits(0x53) });
+    rtc.cr().modify(|_, w| w.wute().clear_bit().wutie().clear_bit());
+
+    let mut timeout = 1_000_000u32;
+    while !rtc.isr().read().wutwf().bit_is_set() && timeout != 0 {
+        timeout -= 1;
+    }
+    if !rtc.isr().read().wutwf().bit_is_set() {
+        rtc.wpr().write(|w| unsafe { w.bits(0xff) });
+        return false;
+    }
+
+    // CK_SPRE is 1 Hz with the existing LSE prescalers; WUTR=0 is one second.
+    rtc.wutr().write(|w| unsafe { w.bits(0) });
+    rtc.isr().modify(|_, w| w.wutf().clear_bit());
+    rtc.cr().modify(|_, w| unsafe {
+        w.wucksel().bits(0b100).wutie().set_bit()
+    });
+
+    // RTC wakeup is connected to EXTI line 22 (rising edge).
+    let exti = unsafe { &*pac::EXTI::ptr() };
+    exti.imr().modify(|_, w| w.mr22().set_bit());
+    exti.rtsr().modify(|_, w| w.tr22().set_bit());
+    exti.pr().write(|w| w.pr22().set_bit());
+
+    unsafe {
+        nvic.set_priority(interrupt::RTC_WKUP, RTC_WKUP_PRIORITY << 4);
+        NVIC::unpend(interrupt::RTC_WKUP);
+    }
+
+    rtc.cr().modify(|_, w| w.wute().set_bit());
+    rtc.wpr().write(|w| unsafe { w.bits(0xff) });
+    unsafe { NVIC::unmask(interrupt::RTC_WKUP) };
+    true
+}
+
+/// Extend DWT CYCCNT from the 1 Hz RTC wakeup interrupt.
+pub(crate) fn on_rtc_wakeup_interrupt() {
+    let rtc = unsafe { &*pac::RTC::ptr() };
+    let exti = unsafe { &*pac::EXTI::ptr() };
+
+    rtc.wpr().write(|w| unsafe { w.bits(0xca) });
+    rtc.wpr().write(|w| unsafe { w.bits(0x53) });
+    rtc.isr().modify(|_, w| w.wutf().clear_bit());
+    rtc.wpr().write(|w| unsafe { w.bits(0xff) });
+    exti.pr().write(|w| w.pr22().set_bit());
+
+    cortex_m::interrupt::free(|_| {
+        let now = DWT::cycle_count();
+        let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
+        let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
+        let total = now.wrapping_sub(last) as u64 + remainder as u64;
+        MILLIS_BASE.fetch_add(
+            (total / CYCLES_PER_MILLISECOND as u64) as u32,
+            Ordering::Relaxed,
+        );
+        MILLIS_REMAINDER_CYCLES.store(
+            (total % CYCLES_PER_MILLISECOND as u64) as u32,
+            Ordering::Relaxed,
+        );
+        MILLIS_LAST_CYCLE.store(now, Ordering::Relaxed);
+    });
+}
+
+/// TinyUSB's no-RTOS time source. Preserve the C ABI while using DWT time.
 #[unsafe(no_mangle)]
 pub extern "C" fn tusb_time_millis_api() -> u32 {
-    use core::sync::atomic::Ordering;
-    TICKS.load(Ordering::Relaxed)
+    millis()
 }
 
 use xcore407i_blinker::SYSTEM_CORE_CLOCK_HZ;
@@ -36,10 +128,8 @@ pub(crate) fn configure_exception_priorities(scb: &mut SCB) {
         let aircr = core::ptr::read_volatile(SCB_AIRCR);
         core::ptr::write_volatile(SCB_AIRCR, (aircr & !(7 << 8)) | (0x5FA << 16));
 
-        // USB controller interrupts preempt the emulator loop. SysTick
-        // remains enabled at priority 1 for TinyUSB's millisecond timebase.
-        scb.set_priority(SystemHandler::SysTick, SYSTICK_PRIORITY << 4);
-        // OTG_HS is unmasked after successful TinyUSB device initialization.
+        // SysTick is unused. RTC_WKUP is configured separately before it
+        // is unmasked; OTG_HS is enabled after TinyUSB device initialization.
         NVIC::mask(interrupt::OTG_HS);
         NVIC::unpend(interrupt::OTG_HS);
     }
