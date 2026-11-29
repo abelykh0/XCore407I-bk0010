@@ -53,7 +53,7 @@ pub(crate) fn initialize_millis_timebase(rtc: &pac::RTC, nvic: &mut NVIC) -> boo
 
     // CK_SPRE is 1 Hz with the existing LSE prescalers; WUTR=0 is one second.
     rtc.wutr().write(|w| unsafe { w.bits(0) });
-    rtc.isr().modify(|_, w| w.wutf().clear_bit());
+    rtc.isr().modify(|_, w| w.wutf().clear());
     rtc.cr().modify(|_, w| unsafe {
         w.wucksel().bits(0b100).wutie().set_bit()
     });
@@ -84,7 +84,7 @@ pub(crate) fn on_rtc_wakeup_interrupt() {
 
     rtc.wpr().write(|w| unsafe { w.bits(0xca) });
     rtc.wpr().write(|w| unsafe { w.bits(0x53) });
-    rtc.isr().modify(|_, w| w.wutf().clear_bit());
+    rtc.isr().modify(|_, w| w.wutf().clear());
     rtc.wpr().write(|w| unsafe { w.bits(0xff) });
     exti.pr().write(|w| w.pr22().set_bit());
 
