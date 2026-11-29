@@ -16,7 +16,6 @@ static MILLIS_REMAINDER_CYCLES: AtomicU32 = AtomicU32::new(0);
 #[inline]
 pub(crate) fn millis() -> u32 {
     cortex_m::interrupt::free(|_| {
-        let now = DWT::cycle_count();
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
         let delta = now.wrapping_sub(last);
@@ -78,6 +77,8 @@ pub(crate) fn initialize_millis_timebase(rtc: &pac::RTC, nvic: &mut NVIC) -> boo
 
 /// Extend DWT CYCCNT from the 1 Hz RTC wakeup interrupt.
 pub(crate) fn on_rtc_wakeup_interrupt() {
+    // Capture promptly: the 32-bit delta must span less than one DWT wrap.
+    let now = DWT::cycle_count();
     let rtc = unsafe { &*pac::RTC::ptr() };
     let exti = unsafe { &*pac::EXTI::ptr() };
 
