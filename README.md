@@ -110,8 +110,6 @@ by `Cargo.lock`.
   peripheral access crate (PAC).
 - **[stm32f4xx-hal](https://github.com/stm32-rs/stm32f4xx-hal)** —
   STM32F4 hardware abstraction layer.
-- **[libm 0.2](https://github.com/rust-lang/libm)** — portable math routines
-  for `no_std`.
 - **[panic-halt](https://github.com/korken89/panic-halt)** — panic
   handler that halts the target.
 - **[TinyUSB](https://github.com/hathach/tinyusb)** — USB device and

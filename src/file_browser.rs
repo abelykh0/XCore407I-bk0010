@@ -1,4 +1,7 @@
+use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering};
+
+use cortex_m::interrupt::Mutex;
 
 use xcore407i_blinker::camera::{clear_demo_canvas, show_file_browser_line, show_usb_status};
 
@@ -82,17 +85,18 @@ pub(crate) static SAVE_DIALOG_DIRTY: AtomicBool = AtomicBool::new(false);
 pub(crate) static SAVE_DIALOG_RESULT: AtomicU8 = AtomicU8::new(0);
 pub(crate) static SAVE_ERROR: AtomicI32 = AtomicI32::new(0);
 pub(crate) static SAVE_OVERWRITE: AtomicBool = AtomicBool::new(false);
-static mut SAVE_FILE: BrowserFile = BrowserFile::EMPTY;
+static SAVE_FILE: Mutex<RefCell<BrowserFile>> =
+    Mutex::new(RefCell::new(BrowserFile::EMPTY));
 
 fn reset_save_file() {
-    cortex_m::interrupt::free(|_| unsafe {
-        core::ptr::addr_of_mut!(SAVE_FILE).write(BrowserFile::EMPTY);
+    cortex_m::interrupt::free(|cs| {
+        *SAVE_FILE.borrow(cs).borrow_mut() = BrowserFile::EMPTY;
     });
 }
 
 pub(crate) fn begin_save_filename() {
-    cortex_m::interrupt::free(|_| unsafe {
-        let file = &mut *core::ptr::addr_of_mut!(SAVE_FILE);
+    cortex_m::interrupt::free(|cs| {
+        let mut file = SAVE_FILE.borrow(cs).borrow_mut();
         file.path[0] = b'/';
         file.path[1..5].copy_from_slice(b".bin");
         file.path[5] = 0;
@@ -101,14 +105,12 @@ pub(crate) fn begin_save_filename() {
 }
 
 pub(crate) fn save_filename_is_empty() -> bool {
-    cortex_m::interrupt::free(|_| unsafe {
-        (*core::ptr::addr_of!(SAVE_FILE)).len == 6
-    })
+    cortex_m::interrupt::free(|cs| SAVE_FILE.borrow(cs).borrow().len == 6)
 }
 
 pub(crate) fn save_filename_append(ch: u8) -> bool {
-    cortex_m::interrupt::free(|_| unsafe {
-        let file = &mut *core::ptr::addr_of_mut!(SAVE_FILE);
+    cortex_m::interrupt::free(|cs| {
+        let mut file = SAVE_FILE.borrow(cs).borrow_mut();
         let len = file.len as usize;
         if len < 6 || len >= MAX_BROWSER_PATH {
             return false;
@@ -122,8 +124,8 @@ pub(crate) fn save_filename_append(ch: u8) -> bool {
 }
 
 pub(crate) fn save_filename_backspace() -> bool {
-    cortex_m::interrupt::free(|_| unsafe {
-        let file = &mut *core::ptr::addr_of_mut!(SAVE_FILE);
+    cortex_m::interrupt::free(|cs| {
+        let mut file = SAVE_FILE.borrow(cs).borrow_mut();
         let len = file.len as usize;
         if len <= 6 || len > MAX_BROWSER_PATH {
             return false;
@@ -137,9 +139,7 @@ pub(crate) fn save_filename_backspace() -> bool {
 }
 
 fn save_file_snapshot() -> BrowserFile {
-    cortex_m::interrupt::free(|_| unsafe {
-        core::ptr::addr_of!(SAVE_FILE).read()
-    })
+    cortex_m::interrupt::free(|cs| *SAVE_FILE.borrow(cs).borrow())
 }
 
 /// Cancel every host-side modal operation associated with the BK emulator.
