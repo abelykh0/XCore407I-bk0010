@@ -3,7 +3,7 @@
 use crate::{board, file_browser, keyboard, usb_host};
 use core::ptr;
 use core::sync::atomic::{AtomicPtr, Ordering};
-use cortex_m::peripheral::{NVIC, syst::SystClkSource};
+use cortex_m::peripheral::NVIC;
 use stm32f4::stm32f407::interrupt;
 use stm32f4xx_hal::pac;
 use xcore407i_blinker::camera::{
@@ -15,7 +15,8 @@ use xcore407i_blinker::usb_device::uvc::prepare_next_video_batch;
 
 use crate::board::enable_cycle_counter;
 use crate::board::{
-    TICKS, configure_board_pins, configure_exception_priorities, system_clock_168mhz,
+    millis, configure_board_pins, configure_exception_priorities,
+    initialize_millis_timebase, system_clock_168mhz,
 };
 use crate::file_browser::{
     BROWSER_FILES, FILE_BROWSER_ACTION, FILE_BROWSER_ACTIVE, FILE_BROWSER_DOWN, FILE_BROWSER_ENTER,
@@ -33,6 +34,7 @@ use crate::usb_host::{
     USB_FS_STATUS, USB_HOST_TASK_PENDING, configure_usb_host_task_timer, restart_usb_fs_host,
     try_init_usb_fs_host,
 };
+#[cfg(feature = "cpu-cycle-diag")]
 use xcore407i_blinker::SYSTEM_CORE_CLOCK_HZ;
 
 #[cfg(feature = "cpu-cycle-diag")]
@@ -218,14 +220,11 @@ pub fn run() -> ! {
     // No blocks are erased or programmed.
     //nand_device::run_read_only_diagnostic();
 
-    // Start the 1 ms timebase before TinyUSB initialization. TinyUSB's
-    // no-RTOS port uses this clock during controller initialization.
-    core.SYST.set_clock_source(SystClkSource::Core);
-    core.SYST.set_reload(SYSTEM_CORE_CLOCK_HZ / 1_000 - 1); // 1 ms
-    core.SYST.clear_current();
-    configure_exception_priorities(&mut core.SCB);
-    core.SYST.enable_interrupt();
-    core.SYST.enable_counter();
+    // Start the DWT/RTC millisecond timebase before TinyUSB initialization.
+    configure_exception_priorities();
+    if !initialize_millis_timebase(&device.RTC, &mut core.NVIC) {
+        panic!("RTC wakeup timebase initialization failed");
+    }
 
     // TIM3 schedules TinyUSB host-task processing outside interrupt context.
     configure_usb_host_task_timer(&device.RCC, &device.TIM3, &mut core.NVIC);
@@ -240,8 +239,7 @@ pub fn run() -> ! {
     }
     if !try_init_usb_fs_host(&device.RCC, &mut core.NVIC) {
         USB_FS_RETRY_AT.store(
-            TICKS
-                .load(Ordering::Relaxed)
+            millis()
                 .wrapping_add(USB_FS_RETRY_INTERVAL_MS),
             Ordering::Release,
         );
@@ -251,10 +249,10 @@ pub fn run() -> ! {
     // to report F10 before defaulting to normal mode.
     const USB_DISCOVERY_INACTIVITY_TIMEOUT_MS: u32 = 5_000;
     let mut keyboard_host_restart_attempted = false;
-    USB_FS_LAST_ACTIVITY_TICK.store(TICKS.load(Ordering::Acquire), Ordering::Release);
+    USB_FS_LAST_ACTIVITY_TICK.store(millis(), Ordering::Release);
     while keyboard::boot_selection() == keyboard::BOOT_SELECTION_WAITING {
         if !USB_FS_READY.load(Ordering::Acquire) {
-            let now = TICKS.load(Ordering::Relaxed);
+            let now = millis();
             let retry_at = USB_FS_RETRY_AT.load(Ordering::Acquire);
             if now.wrapping_sub(retry_at) as i32 >= 0 {
                 if !try_init_usb_fs_host(&device.RCC, &mut core.NVIC) {
@@ -284,7 +282,7 @@ pub fn run() -> ! {
             break;
         }
 
-        let now = TICKS.load(Ordering::Relaxed);
+        let now = millis();
         let last_activity = USB_FS_LAST_ACTIVITY_TICK.load(Ordering::Acquire);
         if now.wrapping_sub(last_activity) >= USB_DISCOVERY_INACTIVITY_TIMEOUT_MS {
             if !keyboard_host_restart_attempted
@@ -296,7 +294,7 @@ pub fn run() -> ! {
                 // if the keyboard enumerates after the host restart.
                 keyboard_host_restart_attempted = true;
                 let _ = restart_usb_fs_host(&device.RCC, &device.TIM3, &mut core.NVIC);
-                USB_FS_LAST_ACTIVITY_TICK.store(TICKS.load(Ordering::Acquire), Ordering::Release);
+                USB_FS_LAST_ACTIVITY_TICK.store(millis(), Ordering::Release);
                 continue;
             }
 
@@ -447,7 +445,7 @@ pub fn run() -> ! {
                                         &FILE_BROWSER_IO_SERVICE,
                                     ));
                                     ethernet_network.poll(
-                                        TICKS.load(Ordering::Relaxed),
+                                        millis(),
                                         fs,
                                         &mut http_upload_state,
                                         &mut http_download_state,
@@ -464,7 +462,7 @@ pub fn run() -> ! {
                                         xcore407i_blinker::usb_device::cdc_console::service(
                                             Some(fs),
                                             &mut zmodem_state,
-                                            TICKS.load(Ordering::Relaxed),
+                                            millis(),
                                             &mut || service_cdc_scan_io(),
                                         );
                                     xcore407i_blinker::nand_fs::set_io_service_hook(None);
@@ -491,7 +489,7 @@ pub fn run() -> ! {
                             let requested = xcore407i_blinker::usb_device::cdc_console::service(
                                 None,
                                 &mut zmodem_state,
-                                TICKS.load(Ordering::Relaxed),
+                                millis(),
                                 &mut || {
                                     let _ = tusb::tud_task_ext(1, false);
                                     xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
@@ -583,7 +581,7 @@ pub fn run() -> ! {
     let mut keyboard_diag_last = keyboard::keyboard_diagnostics();
     let mut keyboard_host_status_last = USB_FS_STATUS.load(Ordering::Acquire);
     let mut keyboard_host_ready_last = USB_FS_READY.load(Ordering::Acquire);
-    let mut pacing_start_ms = TICKS.load(Ordering::Relaxed);
+    let mut pacing_start_ms = millis();
     let mut pacing_start_cycles = if emulator_enabled {
         bk_timing_cycles()
     } else {
@@ -611,7 +609,7 @@ pub fn run() -> ! {
         // Retry OTG_FS initialization outside interrupt context. Keep the
         // IRQ masked until TinyUSB reports a successful root-hub init.
         if !USB_FS_READY.load(Ordering::Acquire) {
-            let now = TICKS.load(Ordering::Relaxed);
+            let now = millis();
             let retry_at = USB_FS_RETRY_AT.load(Ordering::Acquire);
             if now.wrapping_sub(retry_at) as i32 >= 0 {
                 if !try_init_usb_fs_host(&device.RCC, &mut core.NVIC) {
@@ -692,7 +690,7 @@ pub fn run() -> ! {
             browser_selected = 0;
             format_screen_state = FORMAT_IDLE;
             init_screen_state = INIT_IDLE;
-            let now_ms = TICKS.load(Ordering::Relaxed);
+            let now_ms = millis();
             pacing_start_ms = now_ms;
             pacing_start_cycles = bk_timing_cycles();
             emulator_was_paused = false;
@@ -857,7 +855,7 @@ pub fn run() -> ! {
             || FORMAT_STATE.load(Ordering::Acquire) != FORMAT_IDLE
             || INIT_STATE.load(Ordering::Acquire) != INIT_IDLE;
         if emulator_paused != emulator_was_paused {
-            pacing_start_ms = TICKS.load(Ordering::Relaxed);
+            pacing_start_ms = millis();
             pacing_start_cycles = if emulator_enabled {
                 bk_timing_cycles()
             } else {
@@ -897,7 +895,7 @@ pub fn run() -> ! {
         // the emulated 3 MHz clock aligned with real time in both color and
         // monochrome modes. USB/audio/video servicing continues while ahead.
         if !emulator_paused {
-            let now_ms = TICKS.load(Ordering::Relaxed);
+            let now_ms = millis();
             let elapsed_ms = now_ms.wrapping_sub(pacing_start_ms);
             let now_cycles = bk_timing_cycles();
             let elapsed_cycles = now_cycles.wrapping_sub(pacing_start_cycles);

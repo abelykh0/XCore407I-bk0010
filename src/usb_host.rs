@@ -15,7 +15,7 @@ pub(crate) static USB_FS_LAST_ACTIVITY_TICK: AtomicU32 = AtomicU32::new(0);
 pub(crate) static USB_FS_RESTART_COUNT: AtomicU32 = AtomicU32::new(0);
 
 pub(crate) fn note_usb_host_activity() {
-    USB_FS_LAST_ACTIVITY_TICK.store(crate::board::TICKS.load(Ordering::Relaxed), Ordering::Release);
+    USB_FS_LAST_ACTIVITY_TICK.store(crate::board::millis(), Ordering::Release);
 }
 
 #[unsafe(no_mangle)]
@@ -121,7 +121,7 @@ pub(crate) fn restart_usb_fs_host(
 
     if !initialized {
         USB_FS_RETRY_AT.store(
-            crate::board::TICKS.load(Ordering::Relaxed)
+            crate::board::millis()
                 .wrapping_add(USB_FS_RETRY_INTERVAL_MS),
             Ordering::Release,
         );
