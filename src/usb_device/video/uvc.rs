@@ -68,6 +68,7 @@ pub const PROBE_LENGTH_UVC_10: usize = 26;
 #[repr(C, align(4))]
 struct UsbDmaBuffer([u8; ISO_BATCH_BYTES]);
 
+#[unsafe(link_section = ".sram2.video")]
 static mut VIDEO_BUFFERS: [UsbDmaBuffer; 2] = [
     UsbDmaBuffer([0; ISO_BATCH_BYTES]),
     UsbDmaBuffer([0; ISO_BATCH_BYTES]),

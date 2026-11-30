@@ -73,6 +73,14 @@ fn initialize_uvc_state() -> bool {
             return false;
         };
         unsafe {
+            // SRAM2 is NOLOAD, so initialize the DMA buffers before publishing
+            // UVC state or allowing the producer/USB path to access them.
+            core::ptr::addr_of_mut!(super::uvc::VIDEO_BUFFERS)
+                .cast::<u8>()
+                .write_bytes(
+                    0,
+                    core::mem::size_of::<[super::uvc::UsbDmaBuffer; 2]>(),
+                );
             core::ptr::addr_of_mut!(UVC_STATE).cast::<UvcClass>().write(state);
         }
         UVC_STATE_READY.store(true, Ordering::Release);
