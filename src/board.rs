@@ -90,7 +90,7 @@ pub(crate) fn on_rtc_wakeup_interrupt() {
         rtc.wpr().write(|w| unsafe { w.bits(0x53) });
         rtc.isr().modify(|_, w| w.wutf().clear());
         rtc.wpr().write(|w| unsafe { w.bits(0xff) });
-        exti.pr().write(|w| w.pr22().set_bit());
+        exti.pr().write(|w| w.pr22().bit(true));
 
         let last = MILLIS_LAST_CYCLE.load(Ordering::Relaxed);
         let remainder = MILLIS_REMAINDER_CYCLES.load(Ordering::Relaxed);
