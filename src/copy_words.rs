@@ -23,10 +23,16 @@ rust_copy_words_asm:
     dst   .req r1
     count .req r2
 
+    @ Decompose the word count into powers of two. Each right shift moves
+    @ the next low bit into carry; that bit selects a 1-, 2-, 4-, 8-, or
+    @ 16-word transfer. This handles the remainder without a scalar loop.
+    @ For bulk copies, the remaining count is the number of 32-word
+    @ (128-byte) transfers.
     cmp     count, #16
     bhs.n   2f
 
-    @ Fast path for 1..=15 words: uses only caller-saved s0-s15 (no vpush/vpop)
+    @ Small-copy path (1..=15 words): uses only s0-s7, a subset of the
+    @ caller-saved FPU registers, so no register save/restore is needed.
     lsrs    count, count, #1
     itt     cs
     vldmcs.32 src!, {s0}
@@ -49,7 +55,9 @@ rust_copy_words_asm:
 
     bx      lr
 
-2:  @ Bulk path for >= 16 words: saves callee-saved s16-s31 for 128-byte bursts
+2:  @ Bulk path (>= 16 words): preserve s16-s31 because they are
+    @ callee-saved under the ARM procedure-call standard. The 32 single-
+    @ precision registers s0-s31 provide a 128-byte transfer buffer.
     vpush   {s16-s31}
 
     lsrs    count, count, #1
@@ -77,16 +85,21 @@ rust_copy_words_asm:
     vldmcs.32 src!, {s0-s15}
     vstmcs.32 dst!, {s0-s15}
 
+    @ The first five shifts copied the low five count bits (up to 31
+    @ words). Each remaining count unit represents one 32-word burst.
     beq.n   1f
 
     .balign 4
 0:
+    @ Transfer one full 128-byte block, then repeat until all full blocks
+    @ are copied. The ! suffix advances each pointer by the transfer size.
     vldm.32 src!, {s0-s31}
     vstm.32 dst!, {s0-s31}
     subs    count, count, #1
     bne.n   0b
 
 1:
+    @ Restore the callee-saved FPU registers before returning to Rust.
     vpop    {s16-s31}
     bx      lr
 
@@ -117,7 +130,14 @@ pub(crate) unsafe fn copy_words_u32(src: *const u32, dst: *mut u32, words: usize
     }
 }
 
-/// Byte-length wrapper for callers passing byte counts (must be a multiple of 4).
+/// Copy a byte count using the word-copy assembly routine.
+///
+/// This is a thin adapter for callers that naturally have a byte length:
+/// convert it to a count of u32 words and invoke copy_words_u32.
+/// The assembly transfers data through the Cortex-M4F FPU register bank in
+/// chunks; it does not perform byte-tail handling, so the length must be
+/// divisible by four. Use copy_bytes when the length or alignment is
+/// arbitrary.
 ///
 /// # Safety
 /// - `src` and `dst` must be 4-byte aligned, non-overlapping, and valid for
