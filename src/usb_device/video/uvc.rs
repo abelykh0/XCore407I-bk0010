@@ -74,6 +74,15 @@ static mut VIDEO_BUFFERS: [UsbDmaBuffer; 2] = [
     UsbDmaBuffer([0; ISO_BATCH_BYTES]),
 ];
 static VIDEO_BUFFER_STATE: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
+
+/// Clear the NOLOAD SRAM2 storage before the UVC producer or USB DMA uses it.
+pub(super) fn initialize_video_buffers() {
+    unsafe {
+        core::ptr::addr_of_mut!(VIDEO_BUFFERS)
+            .cast::<u8>()
+            .write_bytes(0, core::mem::size_of_val(&*core::ptr::addr_of!(VIDEO_BUFFERS)));
+    }
+}
 static VIDEO_BUFFER_LENGTH: [AtomicU16; 2] = [AtomicU16::new(0), AtomicU16::new(0)];
 static VIDEO_BUFFER_PACKETS: [AtomicU8; 2] = [AtomicU8::new(0), AtomicU8::new(0)];
 
