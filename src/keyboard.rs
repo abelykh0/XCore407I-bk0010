@@ -78,8 +78,7 @@ pub(crate) fn set_boot_default_normal() {
 
 pub(crate) fn select_normal_after_mount_window() {
     if keyboard_is_mounted()
-        && crate::board::TICKS
-            .load(Ordering::Acquire)
+        && crate::board::millis()
             .wrapping_sub(BOOT_KEYBOARD_MOUNT_TICK.load(Ordering::Acquire))
             >= BOOT_MODE_F10_WINDOW_MS
     {
@@ -157,7 +156,7 @@ pub extern "C" fn tuh_hid_mount_cb(dev_addr: u8, instance: u8, _desc: *const u8,
     BOOT_KEYBOARD_MOUNT_COUNT.fetch_add(1, Ordering::Relaxed);
     note_usb_host_activity();
     BOOT_KEYBOARD_MOUNT_TICK.store(
-        crate::board::TICKS.load(Ordering::Acquire),
+        crate::board::millis(),
         Ordering::Release,
     );
     KEYBOARD_DEVICE.store(dev_addr, Ordering::Release);
@@ -376,7 +375,7 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
     // USB boot reports normally repeat held keys without changing the report.
     // Generate Windows-like typematic repeats in firmware instead of relying
     // on the BK keyboard interface, which has no matching repeat behavior.
-    let now = crate::board::TICKS.load(Ordering::Acquire);
+    let now = crate::board::millis();
     let repeat_key = KEY_REPEAT_KEY.load(Ordering::Acquire);
     if repeat_key != 0 && !current.contains(&repeat_key) {
         KEY_REPEAT_KEY.store(0, Ordering::Release);
