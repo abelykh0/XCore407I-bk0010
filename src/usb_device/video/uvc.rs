@@ -80,7 +80,7 @@ pub(super) fn initialize_video_buffers() {
     unsafe {
         core::ptr::addr_of_mut!(VIDEO_BUFFERS)
             .cast::<u8>()
-            .write_bytes(0, core::mem::size_of_val(&*core::ptr::addr_of!(VIDEO_BUFFERS)));
+            .write_bytes(0, core::mem::size_of::<[UsbDmaBuffer; 2]>());
     }
 }
 static VIDEO_BUFFER_LENGTH: [AtomicU16; 2] = [AtomicU16::new(0), AtomicU16::new(0)];
