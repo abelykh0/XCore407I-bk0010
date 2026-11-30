@@ -221,7 +221,7 @@ pub fn run() -> ! {
     //nand_device::run_read_only_diagnostic();
 
     // Start the DWT/RTC millisecond timebase before TinyUSB initialization.
-    configure_exception_priorities(&mut core.SCB);
+    configure_exception_priorities();
     if !initialize_millis_timebase(&device.RTC, &mut core.NVIC) {
         panic!("RTC wakeup timebase initialization failed");
     }
