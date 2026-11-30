@@ -20,7 +20,6 @@ bool xcore_tud_uvc_class_control_out(uint8_t request_type, uint8_t request_code,
                                      uint16_t value, uint16_t index, uint16_t length,
                                      const uint8_t *data);
 void xcore_tud_uvc_reset(uint8_t rhport);
-void xcore_tud_uvc_task(uint8_t rhport);
 bool xcore_tud_uvc_xfer(uint8_t rhport, uint8_t ep_addr, int32_t result, uint32_t xferred_bytes);
 bool xcore_tud_uvc_xfer_isr(uint8_t rhport, uint8_t ep_addr, int32_t result, uint32_t xferred_bytes);
 

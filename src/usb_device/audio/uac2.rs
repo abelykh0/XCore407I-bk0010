@@ -51,7 +51,6 @@ pub extern "C" fn xcore_tud_audio_set_interface(interface: u8, alternate: u8) ->
 }
 
 /// Publish elapsed source-time samples for adaptive resampling.
-#[unsafe(no_mangle)]
 pub extern "C" fn xcore_tud_audio_advance_source_time() {
     if let Some(state) = audio_state_ptr() {
         unsafe { (&mut *state).advance_source_time(448); }

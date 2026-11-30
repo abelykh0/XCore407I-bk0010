@@ -618,7 +618,6 @@ pub extern "C" fn xcore_tud_uvc_xfer_isr(
 
 /// Thread-context kick for the first batch if streaming starts before the
 /// producer has published a READY buffer. Call from the main loop.
-#[unsafe(no_mangle)]
 pub extern "C" fn xcore_tud_uvc_task(rhport: u8) {
     cortex_m::interrupt::free(|_| {
     let ready = unsafe { xcore_usbd_edpt_ready(rhport, ENDPOINT_IN) };
