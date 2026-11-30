@@ -1,4 +1,4 @@
-use cortex_m::peripheral::{DWT, NVIC, SCB};
+use cortex_m::peripheral::{DWT, NVIC};
 use core::sync::atomic::{AtomicU32, Ordering};
 use stm32f4::stm32f407::interrupt;
 use stm32f4xx_hal::gpio::{GpioExt, PinState, Pull, Speed};
@@ -63,7 +63,7 @@ pub(crate) fn initialize_millis_timebase(rtc: &pac::RTC, nvic: &mut NVIC) -> boo
     let exti = unsafe { &*pac::EXTI::ptr() };
     exti.imr().modify(|_, w| w.mr22().set_bit());
     exti.rtsr().modify(|_, w| w.tr22().set_bit());
-    exti.pr().write(|w| w.pr22().set_bit());
+    exti.pr().write(|w| w.pr22().bit(true));
 
     unsafe {
         nvic.set_priority(interrupt::RTC_WKUP, RTC_WKUP_PRIORITY << 4);
@@ -130,7 +130,7 @@ pub extern "C" fn bk_rtc_unix_millis() -> u32 {
 
 /// Set the NVIC preemption-priority grouping.
 /// STM32F407 implements four priority bits, stored in the upper nibble.
-pub(crate) fn configure_exception_priorities(scb: &mut SCB) {
+pub(crate) fn configure_exception_priorities() {
     const SCB_AIRCR: *mut u32 = 0xE000_ED0C as *mut u32;
 
     unsafe {
