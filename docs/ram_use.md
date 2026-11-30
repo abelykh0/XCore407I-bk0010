@@ -75,7 +75,7 @@ CDC mode reuses the canvas allocation: `DEMO_CANVAS` holds shared ZMODEM receive
 
 | Block | Region | Size | Purpose |
 |---|---|---:|---|
-| Common | Main SRAM, .bss | 11,736 B | See Common allocations section |
+| Common | Main SRAM, .bss | 7,128 B | Common allocations excluding the 4,608-byte UVC buffers now placed in SRAM2 |
 | Shared ZMODEM storage | DEMO_CANVAS, offset 0 | 4,096 B | Receiver state during uploads; send staging uses the first 1 KiB during downloads |
 | CDC alternate stack reservation | DEMO_CANVAS, top 8,960 B | 8,960 B | Includes the 8 KiB alternate stack and its additional reserved space |
 | ZMODEM send staging | Inside shared ZMODEM storage | 1,024 B | Reuses the same canvas allocation; no separate send buffer in `State` |
