@@ -48,3 +48,20 @@ pub(crate) fn host_deinit(port: u8) -> bool {
     // SAFETY: TinyUSB manages the lifetime of its internal host state.
     unsafe { tuh_deinit(port) }
 }
+
+
+/// Dispatch the TinyUSB host-controller interrupt.
+#[inline]
+pub(crate) fn host_interrupt_handler(port: u8, in_isr: bool) {
+    // SAFETY: The handler uses TinyUSB's global host-controller state and
+    // does not receive pointers from the caller.
+    unsafe { hcd_int_handler(port, in_isr) }
+}
+
+/// Dispatch the TinyUSB device-controller interrupt.
+#[inline]
+pub(crate) fn device_interrupt_handler(port: u8, in_isr: bool) {
+    // SAFETY: The handler uses TinyUSB's global device-controller state and
+    // does not receive pointers from the caller.
+    unsafe { tusb_int_handler(port, in_isr) }
+}
