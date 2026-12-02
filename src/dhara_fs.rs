@@ -116,7 +116,14 @@ pub(crate) fn map_sync_diagnostic() -> (u32, u32, u32, u32) {
     let mut error = 0;
     let mut steps = 0;
     // SAFETY: All four output references point to live local variables.
-    unsafe { xcore_dhara_map_sync_diagnostic(&mut stage, &mut page, &mut error, &mut steps); }
+    unsafe {
+        xcore_dhara_map_sync_diagnostic(
+            &mut stage,
+            &mut page,
+            &mut error,
+            &mut steps,
+        );
+    }
     (stage, page, error, steps)
 }
 
