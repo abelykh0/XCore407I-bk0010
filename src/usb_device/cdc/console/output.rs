@@ -147,27 +147,19 @@ pub(super) fn write_status_counted(bytes: &[u8]) -> usize {
     let mut offset = 0usize;
     let mut stalled = 0u32;
     while offset < bytes.len() && stalled < 4096 {
-        let written = unsafe {
-            tusb::tud_cdc_n_write(
-                0,
-                bytes[offset..].as_ptr().cast::<c_void>(),
-                (bytes.len() - offset) as u32,
-            )
-        } as usize;
+        let written = tusb::cdc_write(0, &bytes[offset..]);
         offset += written;
-        let _ = unsafe { tusb::tud_cdc_n_write_flush(0) };
+        let _ = tusb::cdc_write_flush(0);
 
         if written == 0 {
             stalled += 1;
-            unsafe {
-                let _ = tusb::tud_task_ext(1, false);
-            }
+            tusb::device_task(1, false);
             core::hint::spin_loop();
         } else {
             stalled = 0;
         }
     }
-    let _ = unsafe { tusb::tud_cdc_n_write_flush(0) };
+    let _ = tusb::cdc_write_flush(0);
     #[cfg(feature = "list-profile")]
     if let Some(started) = profile_started {
         crate::usb_device::cdc::console::list_diag::record_cdc_write(
