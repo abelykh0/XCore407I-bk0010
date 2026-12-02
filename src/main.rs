@@ -26,17 +26,13 @@ fn ETH() {
 #[interrupt]
 #[allow(non_snake_case)]
 fn OTG_FS() {
-    unsafe {
-        tusb::hcd_int_handler(0, true);
-    }
+    tusb::host_interrupt_handler(0, true);
 }
 
 #[interrupt]
 #[allow(non_snake_case)]
 fn OTG_HS() {
-    unsafe {
-        tusb::tusb_int_handler(1, true);
-    }
+    tusb::device_interrupt_handler(1, true);
 }
 
 #[interrupt]
