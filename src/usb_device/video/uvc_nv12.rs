@@ -52,6 +52,48 @@ unsafe extern "C" {
     fn xcore_usbd_edpt_ready(rhport: u8, ep_addr: u8) -> bool;
 }
 
+// Endpoint transfer buffers are static because the USB controller consumes
+// them asynchronously after the submission call returns.
+#[inline]
+fn endpoint_claim(rhport: u8, ep_addr: u8) -> bool {
+    // SAFETY: This operation uses TinyUSB's internal endpoint state only.
+    unsafe { xcore_usbd_edpt_claim(rhport, ep_addr) }
+}
+
+#[inline]
+fn endpoint_release(rhport: u8, ep_addr: u8) -> bool {
+    // SAFETY: This operation uses TinyUSB's internal endpoint state only.
+    unsafe { xcore_usbd_edpt_release(rhport, ep_addr) }
+}
+
+#[inline]
+fn endpoint_xfer(rhport: u8, ep_addr: u8, bytes: &'static [u8]) -> bool {
+    // SAFETY: The static slice remains valid for the asynchronous transfer.
+    // The USB IN endpoint reads from this buffer; it does not modify it.
+    unsafe {
+        xcore_usbd_edpt_xfer(
+            rhport,
+            ep_addr,
+            bytes.as_ptr() as *mut u8,
+            bytes.len() as u16,
+        )
+    }
+}
+
+#[inline]
+fn endpoint_xfer_isr(rhport: u8, ep_addr: u8, bytes: &'static [u8]) -> bool {
+    // SAFETY: The static slice remains valid for the asynchronous transfer.
+    // The USB IN endpoint reads from this buffer; it does not modify it.
+    unsafe {
+        xcore_usbd_edpt_xfer_isr(
+            rhport,
+            ep_addr,
+            bytes.as_ptr() as *mut u8,
+            bytes.len() as u16,
+        )
+    }
+}
+
 // UVC_STATE is shared by foreground USB callbacks and the transfer-completion
 // ISR. Every access to the object must use this critical-section wrapper.
 fn with_uvc_state<R>(f: impl FnOnce(&mut UvcClass) -> R) -> Option<R> {
@@ -421,19 +463,12 @@ fn submit_uvc_batch(rhport: u8, batch: (&'static [u8], u8)) -> bool {
     if bytes.is_empty() || bytes.len() > u16::MAX as usize {
         return false;
     }
-    if !unsafe { xcore_usbd_edpt_claim(rhport, ENDPOINT_IN) } {
+    if !endpoint_claim(rhport, ENDPOINT_IN) {
         return false;
     }
-    let submitted = unsafe {
-        xcore_usbd_edpt_xfer(
-            rhport,
-            ENDPOINT_IN,
-            bytes.as_ptr() as *mut u8,
-            bytes.len() as u16,
-        )
-    };
+    let submitted = endpoint_xfer(rhport, ENDPOINT_IN, bytes);
     if !submitted {
-        unsafe { xcore_usbd_edpt_release(rhport, ENDPOINT_IN); }
+        endpoint_release(rhport, ENDPOINT_IN);
     }
     submitted
 }
@@ -446,14 +481,7 @@ fn submit_uvc_batch_isr(rhport: u8, batch: (&'static [u8], u8)) -> bool {
     if bytes.is_empty() || bytes.len() > u16::MAX as usize {
         return false;
     }
-    unsafe {
-        xcore_usbd_edpt_xfer_isr(
-            rhport,
-            ENDPOINT_IN,
-            bytes.as_ptr() as *mut u8,
-            bytes.len() as u16,
-        )
-    }
+    endpoint_xfer_isr(rhport, ENDPOINT_IN, bytes)
 }
 
 #[unsafe(no_mangle)]
