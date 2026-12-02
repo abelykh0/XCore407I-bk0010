@@ -75,7 +75,7 @@ fn dhara_map_provision(
 #[inline]
 fn dhara_map_capacity() -> u32 {
     // SAFETY: The C adapter reads only its private map state.
-    dhara_map_capacity()
+    unsafe { xcore_dhara_map_capacity() }
 }
 
 #[inline]
@@ -110,20 +110,23 @@ fn dhara_map_sync(error: &mut i32) -> c_int {
     unsafe { xcore_dhara_map_sync(error) }
 }
 
+#[inline]
+fn dhara_map_sync_diagnostic(
+    stage: &mut u32,
+    page: &mut u32,
+    error: &mut u32,
+    steps: &mut u32,
+) {
+    // SAFETY: All four output references point to live local variables.
+    unsafe { xcore_dhara_map_sync_diagnostic(stage, page, error, steps) }
+}
+
 pub(crate) fn map_sync_diagnostic() -> (u32, u32, u32, u32) {
     let mut stage = 0;
     let mut page = u32::MAX;
     let mut error = 0;
     let mut steps = 0;
-    // SAFETY: All four output references point to live local variables.
-    unsafe {
-        xcore_dhara_map_sync_diagnostic(
-            &mut stage,
-            &mut page,
-            &mut error,
-            &mut steps,
-        );
-    }
+    dhara_map_sync_diagnostic(&mut stage, &mut page, &mut error, &mut steps);
     (stage, page, error, steps)
 }
 
