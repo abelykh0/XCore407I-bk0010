@@ -3,7 +3,7 @@
 //! The protocol engine is the no_std, heapless state machine from zmodem2.
 //! Incoming file data is appended to LittleFS in bounded chunks.
 
-use core::{ffi::c_void, mem::MaybeUninit, ptr::NonNull};
+use core::{mem::MaybeUninit, ptr::NonNull};
 
 use littlefs2::{
     fs::Filesystem,
