@@ -65,3 +65,58 @@ pub(crate) fn device_interrupt_handler(port: u8, in_isr: bool) {
     // does not receive pointers from the caller.
     unsafe { tusb_int_handler(port, in_isr) }
 }
+
+/// Read bytes from a TinyUSB CDC interface into a caller-owned buffer.
+///
+/// TinyUSB copies the bytes into the supplied buffer during this call and
+/// does not retain the pointer.
+#[inline]
+pub(crate) fn cdc_read(interface: u8, buffer: &mut [u8]) -> usize {
+    let length = buffer.len().min(u32::MAX as usize) as u32;
+    // SAFETY: The mutable slice provides a valid, writable buffer for length
+    // bytes; TinyUSB uses it only for the duration of this call.
+    unsafe {
+        tud_cdc_n_read(interface, buffer.as_mut_ptr().cast(), length) as usize
+    }
+}
+
+/// Queue bytes for transmission on a TinyUSB CDC interface.
+///
+/// TinyUSB copies the supplied bytes into its TX FIFO before returning.
+#[inline]
+pub(crate) fn cdc_write(interface: u8, buffer: &[u8]) -> usize {
+    let length = buffer.len().min(u32::MAX as usize) as u32;
+    // SAFETY: The shared slice provides a valid readable buffer for length
+    // bytes; TinyUSB copies the data and does not retain the pointer.
+    unsafe {
+        tud_cdc_n_write(interface, buffer.as_ptr().cast(), length) as usize
+    }
+}
+
+/// Flush queued bytes on a TinyUSB CDC interface.
+#[inline]
+pub(crate) fn cdc_write_flush(interface: u8) -> u32 {
+    // SAFETY: This operation uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_write_flush(interface) }
+}
+
+/// Clear the TinyUSB CDC transmit FIFO.
+#[inline]
+pub(crate) fn cdc_write_clear(interface: u8) -> bool {
+    // SAFETY: This operation uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_write_clear(interface) }
+}
+
+/// Check whether a TinyUSB CDC interface is connected.
+#[inline]
+pub(crate) fn cdc_connected(interface: u8) -> bool {
+    // SAFETY: This query uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_connected(interface) }
+}
+
+/// Check whether a TinyUSB CDC interface can accept data.
+#[inline]
+pub(crate) fn cdc_ready(interface: u8) -> bool {
+    // SAFETY: This query uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_ready(interface) }
+}
