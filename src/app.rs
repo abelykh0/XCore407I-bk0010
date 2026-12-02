@@ -348,7 +348,7 @@ pub fn run() -> ! {
         role: tusb::tusb_role_t::TUSB_ROLE_DEVICE,
         speed: tusb::tusb_speed_t::TUSB_SPEED_HIGH,
     };
-    if !unsafe { tusb::tusb_rhport_init(1, &hs_device_init) } {
+    if !tusb::device_root_port_init(1, hs_device_init) {
         panic!("TinyUSB OTG_HS device initialization failed");
     }
 
