@@ -1,5 +1,3 @@
-use core::ffi::c_void;
-
 use crate::tusb;
 
 pub(super) fn write_hex_u32(value: u32) {
