@@ -42,6 +42,17 @@ pub(crate) fn host_root_port_init(
     unsafe { tuh_rhport_init(port, &config) }
 }
 
+/// Initialize a TinyUSB device root port using an owned configuration value.
+#[inline]
+pub(crate) fn device_root_port_init(
+    port: u8,
+    config: tusb_rhport_init_t,
+) -> bool {
+    // SAFETY: TinyUSB reads the configuration during this call and does not
+    // retain the pointer to this stack-local copy.
+    unsafe { tusb_rhport_init(port, &config) }
+}
+
 /// Deinitialize a TinyUSB host root port.
 #[inline]
 pub(crate) fn host_deinit(port: u8) -> bool {
