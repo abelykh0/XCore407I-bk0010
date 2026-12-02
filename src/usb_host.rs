@@ -64,7 +64,7 @@ pub(crate) fn try_init_usb_fs_host(rcc: &pac::RCC, nvic: &mut NVIC) -> bool {
         speed: tusb::tusb_speed_t::TUSB_SPEED_FULL,
     };
 
-    if unsafe { tusb::tuh_rhport_init(0, &rh_init) } {
+    if tusb::host_root_port_init(0, rh_init) {
         USB_FS_STATUS.store(1, Ordering::Release);
         note_usb_host_activity();
         USB_FS_READY.store(true, Ordering::Release);
@@ -104,7 +104,7 @@ pub(crate) fn restart_usb_fs_host(
     NVIC::mask(interrupt::OTG_FS);
     NVIC::unpend(interrupt::OTG_FS);
 
-    let deinit_ok = unsafe { tusb::tuh_deinit(0) };
+    let deinit_ok = tusb::host_deinit(0);
     let initialized = if deinit_ok {
         try_init_usb_fs_host(rcc, nvic)
     } else {
