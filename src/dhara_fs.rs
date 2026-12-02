@@ -682,7 +682,7 @@ impl DharaStorage {
             return Err(crate::nand_fs::InitError::WrongDevice);
         }
 
-        unsafe { xcore_dhara_map_init(); }
+        dhara_map_init();
         let mut dhara_error = 0i32;
         let mut resumed = dhara_map_resume(&mut dhara_error) == 0;
         let mut bad_blocks = 0u16;
