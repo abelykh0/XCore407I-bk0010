@@ -13,3 +13,38 @@
 )]
 
 include!(concat!(env!("OUT_DIR"), "/tusb_bindings.rs"));
+
+
+/// Run the TinyUSB device task from thread context.
+#[inline]
+pub(crate) fn device_task(timeout_ms: u32, in_isr: bool) {
+    // SAFETY: TinyUSB owns its internal device task state; this call does not
+    // retain pointers supplied by Rust.
+    unsafe { tud_task_ext(timeout_ms, in_isr) }
+}
+
+/// Run the TinyUSB host task from thread context.
+#[inline]
+pub(crate) fn host_task(timeout_ms: u32, in_isr: bool) {
+    // SAFETY: TinyUSB owns its internal host task state; this call does not
+    // retain pointers supplied by Rust.
+    unsafe { tuh_task_ext(timeout_ms, in_isr) }
+}
+
+/// Initialize a TinyUSB host root port using an owned configuration value.
+#[inline]
+pub(crate) fn host_root_port_init(
+    port: u8,
+    config: tusb_rhport_init_t,
+) -> bool {
+    // SAFETY: TinyUSB reads the configuration during this call and does not
+    // retain the pointer to this stack-local copy.
+    unsafe { tuh_rhport_init(port, &config) }
+}
+
+/// Deinitialize a TinyUSB host root port.
+#[inline]
+pub(crate) fn host_deinit(port: u8) -> bool {
+    // SAFETY: TinyUSB manages the lifetime of its internal host state.
+    unsafe { tuh_deinit(port) }
+}
