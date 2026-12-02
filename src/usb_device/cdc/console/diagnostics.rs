@@ -6,8 +6,8 @@ use super::super::zmodem as cdc_zmodem;
 
 /// Append a snapshot of CDC connection and transmit-path diagnostics to STATUS.
 pub(super) fn write_cdc_diagnostics() {
-    let connected = unsafe { tusb::tud_cdc_n_connected(0) };
-    let ready = unsafe { tusb::tud_cdc_n_ready(0) };
+    let connected = tusb::cdc_connected(0);
+    let ready = tusb::cdc_ready(0);
     write_status(b"CDC diagnostics: connected=");
     write_decimal(connected as usize);
     write_status(b" ready=");
@@ -63,7 +63,7 @@ pub fn report_storage_error(error: crate::nand_fs::FsAccessError) {
     // The CDC terminal may not have asserted DTR when storage initialization
     // fails. Defer the diagnostic until the host opens the port.
     unsafe {
-        if !tusb::tud_cdc_n_connected(0) || STORAGE_ERROR_REPORTED {
+        if !tusb::cdc_connected(0) || STORAGE_ERROR_REPORTED {
             return;
         }
         STORAGE_ERROR_REPORTED = true;
