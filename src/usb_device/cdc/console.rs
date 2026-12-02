@@ -147,7 +147,7 @@ pub extern "C" fn tud_cdc_tx_complete_cb(itf: u8) {
 pub fn service_connection() {
     CDC_SERVICE_COUNT.fetch_add(1, Ordering::Relaxed);
     unsafe {
-        let connected = tusb::tud_cdc_n_connected(0);
+        let connected = tusb::cdc_connected(0);
         if connected {
             CDC_CONNECTED_COUNT.fetch_add(1, Ordering::Relaxed);
         }
@@ -165,7 +165,7 @@ pub fn service_connection() {
             BANNER_PENDING.store(false, Ordering::Release);
         }
 
-        let ready = tusb::tud_cdc_n_ready(0);
+        let ready = tusb::cdc_ready(0);
         if connected && ready {
             CDC_READY_COUNT.fetch_add(1, Ordering::Relaxed);
             // Queue the banner only once. A failed endpoint claim does not
@@ -188,13 +188,13 @@ pub fn service_connection() {
                 // pass. Run one device-task pass now so the newly queued CDC IN
                 // data is serviced without waiting for host input to trigger
                 // another console write.
-                let _ = tusb::tud_task_ext(1, false);
+                tusb::device_task(1, false);
             }
 
             // CDC write_flush() may return zero while the IN endpoint is
             // busy. Retry from the foreground loop until the FIFO drains;
             // do not wait for another character to trigger the next flush.
-            let flushed = tusb::tud_cdc_n_write_flush(0);
+            let flushed = tusb::cdc_write_flush(0);
             CDC_FLUSH_COUNT.fetch_add(1, Ordering::Relaxed);
             CDC_LAST_FLUSH.store(flushed, Ordering::Release);
             if flushed != 0 {
