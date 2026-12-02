@@ -52,7 +52,7 @@ static FILE_BROWSER_IO_SERVICE: fn() = service_file_browser_io;
 // callback: renderer work can monopolize the scan between completed blocks.
 fn service_cdc_scan_io() {
     tusb::device_task(1, false);
-    unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
+    xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
     xcore407i_blinker::usb_device::cdc_console::service_connection();
 
     // ECCSCAN can run for a long time in the CDC foreground. Keep the
@@ -538,10 +538,8 @@ pub fn run() -> ! {
                 let format_result =
                     xcore407i_blinker::nand_fs::initialize_nand_volume_with_progress(
                         |completed, total| {
-                            unsafe {
-                                tusb::device_task(1, false);
-                                xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
-                            }
+                            tusb::device_task(1, false);
+                            xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
                             while prepare_next_video_batch(&mut video_renderer) {}
                             if completed == total || completed >= last_reported + 32 {
                                 last_reported = completed;
