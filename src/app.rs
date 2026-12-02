@@ -51,10 +51,8 @@ static FILE_BROWSER_IO_SERVICE: fn() = service_file_browser_io;
 // serviced between NAND reads, but do not run the video renderer from this
 // callback: renderer work can monopolize the scan between completed blocks.
 fn service_cdc_scan_io() {
-    unsafe {
-        let _ = tusb::tud_task_ext(1, false);
-        xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
-    }
+    tusb::device_task(1, false);
+    unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
     xcore407i_blinker::usb_device::cdc_console::service_connection();
 
     // ECCSCAN can run for a long time in the CDC foreground. Keep the
@@ -69,14 +67,10 @@ fn service_cdc_scan_io() {
 }
 
 fn service_file_browser_io() {
-    unsafe {
-        let _ = tusb::tud_task_ext(1, false);
-        xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
-    }
+    tusb::device_task(1, false);
+    unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
     if USB_FS_READY.load(Ordering::Acquire) && USB_HOST_TASK_PENDING.swap(false, Ordering::AcqRel) {
-        unsafe {
-            tusb::tuh_task_ext(0, false);
-        }
+        tusb::host_task(0, false);
     } else {
         USB_HOST_TASK_PENDING.store(false, Ordering::Release);
     }
@@ -267,9 +261,7 @@ pub fn run() -> ! {
         if USB_FS_READY.load(Ordering::Acquire)
             && USB_HOST_TASK_PENDING.swap(false, Ordering::AcqRel)
         {
-            unsafe {
-                tusb::tuh_task_ext(0, false);
-            }
+            tusb::host_task(0, false);
         } else {
             USB_HOST_TASK_PENDING.store(false, Ordering::Release);
         }
@@ -437,7 +429,7 @@ pub fn run() -> ! {
                                     just_formatted = false;
                                 }
                                 loop {
-                                    let _ = tusb::tud_task_ext(1, false);
+                                    tusb::device_task(1, false);
                                     xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
                                     // The HTTP directory listing reads LittleFS synchronously.
                                     // Keep USB/UVC serviced during NAND page reads.
@@ -484,14 +476,14 @@ pub fn run() -> ! {
                     if let Err(error) = mount_result {
                         xcore407i_blinker::usb_device::cdc_console::report_storage_error(error);
                         loop {
-                            let _ = tusb::tud_task_ext(1, false);
+                            tusb::device_task(1, false);
                             xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
                             let requested = xcore407i_blinker::usb_device::cdc_console::service(
                                 None,
                                 &mut zmodem_state,
                                 millis(),
                                 &mut || {
-                                    let _ = tusb::tud_task_ext(1, false);
+                                    tusb::device_task(1, false);
                                     xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
                                     while prepare_next_video_batch(&mut video_renderer) {}
                                 },
@@ -547,7 +539,7 @@ pub fn run() -> ! {
                     xcore407i_blinker::nand_fs::initialize_nand_volume_with_progress(
                         |completed, total| {
                             unsafe {
-                                let _ = tusb::tud_task_ext(1, false);
+                                tusb::device_task(1, false);
                                 xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
                             }
                             while prepare_next_video_batch(&mut video_renderer) {}
@@ -623,19 +615,15 @@ pub fn run() -> ! {
 
         // Drain TinyUSB device control/bus events in thread context. ISO data
         // endpoints are re-armed directly by their class xfer_isr callbacks.
-        unsafe {
-            let _ = tusb::tud_task_ext(1, false);
-            xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
-        }
+        tusb::device_task(1, false);
+        unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
 
         // Service the USB FS host in thread context. TIM3 only schedules this
         // work; the host task must never run from the timer ISR.
         if USB_FS_READY.load(Ordering::Acquire)
             && USB_HOST_TASK_PENDING.swap(false, Ordering::AcqRel)
         {
-            unsafe {
-                tusb::tuh_task_ext(0, false);
-            }
+            tusb::host_task(0, false);
         } else {
             USB_HOST_TASK_PENDING.store(false, Ordering::Release);
         }
