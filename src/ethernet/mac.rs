@@ -337,7 +337,6 @@ pub fn is_initialized() -> bool {
     MAC_DMA_READY.load(Ordering::Acquire)
 }
 
-/// Result of a bounded MDIO scan for the board's DP83848 PHY.
 /// Probe the DP83848 using the already-enabled STM32 MAC MDIO controller.
 ///
 /// Call after Ethernet MAC clocks and the MDIO clock divider have been configured.
