@@ -12,6 +12,7 @@ use smoltcp::time::Instant;
 use super::phy::{self, identification, phy_status, register as phy_register, Mdio};
 pub use super::phy::PhyStatus;
 
+const MII_CR_DIV_102: u32 = 0b100 << 2;
 const MDIO_TIMEOUT: u32 = 1_000_000;
 
 const RX_COUNT: usize = 2;
