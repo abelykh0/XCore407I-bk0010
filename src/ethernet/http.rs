@@ -106,6 +106,19 @@ fn append_http_bytes(buffer: &mut [u8], length: &mut usize, bytes: &[u8]) -> boo
     true
 }
 
+fn append_http_escaped(buffer: &mut [u8], length: &mut usize, bytes: &[u8]) {
+    for &byte in bytes {
+        let escaped: &[u8] = match byte {
+            b'&' => b"&amp;",
+            b'<' => b"&lt;",
+            b'>' => b"&gt;",
+            b'"' => b"&quot;",
+            _ => core::slice::from_ref(&byte),
+        };
+        append_http_bytes(buffer, length, escaped);
+    }
+}
+
 fn append_http_decimal_formatted(
     buffer: &mut [u8],
     length: &mut usize,
@@ -637,16 +650,7 @@ impl<'a> super::EthernetNetwork<'a> {
                         seen += 1;
                         emitted += 1;
                         append_http_bytes(body, &mut length, b"<li data-name=\"");
-                        for &byte in name {
-                            let escaped = match byte {
-                                b'&' => b"&amp;" as &[u8],
-                                b'<' => b"&lt;",
-                                b'>' => b"&gt;",
-                                b'"' => b"&quot;",
-                                _ => core::slice::from_ref(&byte),
-                            };
-                            append_http_bytes(body, &mut length, escaped);
-                        }
+                        append_http_escaped(body, &mut length, name);
                         append_http_bytes(body, &mut length, b"\">");
                         let safe_image_name = !name.is_empty()
                             && name.len() <= 64
@@ -662,16 +666,7 @@ impl<'a> super::EthernetNetwork<'a> {
                             append_http_bytes(body, &mut length, name);
                             append_http_bytes(body, &mut length, b"\">");
                         }
-                        for &byte in name {
-                            let escaped = match byte {
-                                b'&' => b"&amp;" as &[u8],
-                                b'<' => b"&lt;",
-                                b'>' => b"&gt;",
-                                b'"' => b"&quot;",
-                                _ => core::slice::from_ref(&byte),
-                            };
-                            append_http_bytes(body, &mut length, escaped);
-                        }
+                        append_http_escaped(body, &mut length, name);
                         if image_file { append_http_bytes(body, &mut length, b"</a>"); }
                         if is_dir {
                             append_http_bytes(body, &mut length, b"/");
