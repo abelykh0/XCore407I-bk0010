@@ -25,8 +25,8 @@ const KEY_REPEAT_INITIAL_DELAY_MS: u32 = 500;
 const KEY_REPEAT_INTERVAL_MS: u32 = 150;
 static RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
 
-static mut PREVIOUS_KEYS: [u8; 6] = [0; 6];
-static mut PREVIOUS_MODIFIERS: u8 = 0;
+static PREVIOUS_KEYS: [AtomicU8; 6] = [const { AtomicU8::new(0) }; 6];
+static PREVIOUS_MODIFIERS: AtomicU8 = AtomicU8::new(0);
 static KEYBOARD_LOCKS: AtomicU8 = AtomicU8::new(0);
 static KEYBOARD_DEVICE: AtomicU8 = AtomicU8::new(0);
 static KEYBOARD_INSTANCE: AtomicU8 = AtomicU8::new(0);
@@ -178,9 +178,12 @@ pub extern "C" fn tuh_hid_mount_cb(dev_addr: u8, instance: u8, _desc: *const u8,
     KEY_REPEAT_KEY.store(0, Ordering::Release);
     KEY_REPEAT_DEADLINE.store(0, Ordering::Relaxed);
     keyboard_queue_discard();
+    for key in &PREVIOUS_KEYS {
+        key.store(0, Ordering::Relaxed);
+    }
+    PREVIOUS_MODIFIERS.store(0, Ordering::Relaxed);
+    // SAFETY: The LED report buffer remains static for TinyUSB's asynchronous transfer.
     unsafe {
-        PREVIOUS_KEYS = [0; 6];
-        PREVIOUS_MODIFIERS = 0;
         KEYBOARD_LED_REPORT = 0;
     }
     USB_FS_STATUS.store(4, Ordering::Release);
@@ -214,10 +217,10 @@ pub extern "C" fn tuh_hid_umount_cb(dev_addr: u8, instance: u8) {
         KEY_REPEAT_KEY.store(0, Ordering::Release);
         KEY_REPEAT_DEADLINE.store(0, Ordering::Relaxed);
         keyboard_queue_discard();
-        unsafe {
-            PREVIOUS_KEYS = [0; 6];
-            PREVIOUS_MODIFIERS = 0;
+        for key in &PREVIOUS_KEYS {
+            key.store(0, Ordering::Relaxed);
         }
+        PREVIOUS_MODIFIERS.store(0, Ordering::Relaxed);
     }
     USB_FS_STATUS.store(5, Ordering::Release);
 }
@@ -281,12 +284,10 @@ pub extern "C" fn tuh_hid_report_received_cb(
                     Ordering::Acquire,
                 );
             }
-            unsafe {
-                let mut keys = [0u8; 6];
-                keys.copy_from_slice(&bytes[2..8]);
-                PREVIOUS_KEYS = keys;
-                PREVIOUS_MODIFIERS = bytes[0];
+            for (previous, &key) in PREVIOUS_KEYS.iter().zip(&bytes[2..8]) {
+                previous.store(key, Ordering::Relaxed);
             }
+            PREVIOUS_MODIFIERS.store(bytes[0], Ordering::Relaxed);
         } else if selection == BOOT_SELECTION_NORMAL
             && EMULATOR_INPUT_ENABLED.load(Ordering::Acquire)
         {
@@ -294,12 +295,10 @@ pub extern "C" fn tuh_hid_report_received_cb(
         } else {
             // Ignore keyboard input in CDC mode and while the emulator is
             // being initialized.
-            unsafe {
-                let mut keys = [0u8; 6];
-                keys.copy_from_slice(&bytes[2..8]);
-                PREVIOUS_KEYS = keys;
-                PREVIOUS_MODIFIERS = bytes[0];
+            for (previous, &key) in PREVIOUS_KEYS.iter().zip(&bytes[2..8]) {
+                previous.store(key, Ordering::Relaxed);
             }
+            PREVIOUS_MODIFIERS.store(bytes[0], Ordering::Relaxed);
         }
     }
     // CDC mode ends host-side keyboard use at the first F10 report.
@@ -336,7 +335,7 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
     let control_or_alt = modifiers & 0xdd != 0;
     // Right Alt may be reported as Ctrl+Alt by AltGr keyboard layouts.
     // Treat either Alt key as АР2, not as Ctrl.
-    let previous_modifiers = unsafe { PREVIOUS_MODIFIERS };
+    let previous_modifiers = PREVIOUS_MODIFIERS.load(Ordering::Relaxed);
     let left_gui_pressed = modifiers & !previous_modifiers & 0x08 != 0;
     let locks_before = KEYBOARD_LOCKS.load(Ordering::Acquire);
     let mut locks = locks_before;
@@ -345,7 +344,10 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
     let mut emulator_input = [0u8; 32];
     let mut emulator_used = 0usize;
 
-    let previous = unsafe { PREVIOUS_KEYS };
+    let mut previous = [0u8; 6];
+    for (value, atomic) in previous.iter_mut().zip(&PREVIOUS_KEYS) {
+        *value = atomic.load(Ordering::Relaxed);
+    }
     let mut current = [0u8; 6];
     current.copy_from_slice(&report[2..8]);
     let application_pressed = current.contains(&0x65) && !previous.contains(&0x65);
@@ -359,10 +361,10 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
         KEY_REPEAT_DEADLINE.store(0, Ordering::Relaxed);
         keyboard_queue_discard();
         if !allow_repeat {
-            unsafe {
-                PREVIOUS_KEYS = current;
-                PREVIOUS_MODIFIERS = modifiers;
+            for (previous, &key) in PREVIOUS_KEYS.iter().zip(&current) {
+                previous.store(key, Ordering::Relaxed);
             }
+            PREVIOUS_MODIFIERS.store(modifiers, Ordering::Relaxed);
         }
         return;
     }
@@ -622,10 +624,10 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
     }
 
     if !allow_repeat {
-        unsafe {
-            PREVIOUS_KEYS = current;
-            PREVIOUS_MODIFIERS = modifiers;
+        for (previous, &key) in PREVIOUS_KEYS.iter().zip(&current) {
+            previous.store(key, Ordering::Relaxed);
         }
+        PREVIOUS_MODIFIERS.store(modifiers, Ordering::Relaxed);
     }
 
     if locks != locks_before {
@@ -669,8 +671,13 @@ pub(crate) fn service_keyboard_repeat() {
 
     // PREVIOUS_KEYS and PREVIOUS_MODIFIERS are updated by the USB host
     // callback. Take a consistent snapshot while briefly masking interrupts.
-    let (modifiers, keys) = cortex_m::interrupt::free(|_| unsafe {
-        (PREVIOUS_MODIFIERS, PREVIOUS_KEYS)
+    let (modifiers, keys) = cortex_m::interrupt::free(|_| {
+        let modifiers = PREVIOUS_MODIFIERS.load(Ordering::Relaxed);
+        let mut keys = [0u8; 6];
+        for (value, atomic) in keys.iter_mut().zip(&PREVIOUS_KEYS) {
+            *value = atomic.load(Ordering::Relaxed);
+        }
+        (modifiers, keys)
     });
     let mut report = [0u8; 8];
     report[0] = modifiers;
