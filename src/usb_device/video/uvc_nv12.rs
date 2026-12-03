@@ -73,8 +73,6 @@ fn initialize_uvc_state() -> bool {
             return false;
         };
         unsafe {
-            // SRAM2 is NOLOAD, so clear its buffers before publishing UVC state.
-            super::uvc::initialize_video_buffers();
             core::ptr::addr_of_mut!(UVC_STATE).cast::<UvcClass>().write(state);
         }
         UVC_STATE_READY.store(true, Ordering::Release);
