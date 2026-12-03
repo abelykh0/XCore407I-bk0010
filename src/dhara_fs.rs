@@ -5,6 +5,7 @@
 //! to Dhara sectors. The NAND OOB layout remains unchanged: factory markers
 //! at bytes 0..1 and STM32 FSMC Hamming ECC/tag at bytes 2..15.
 
+use core::cell::UnsafeCell;
 use core::ffi::c_int;
 use core::slice;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -230,13 +231,55 @@ pub(crate) fn reclaim_unused_blocks(
     })
 }
 
+/// Mutable static storage whose access is serialized by a non-blocking lease.
+/// All access, including reads, must go through `with_mut`.
+struct ExclusiveBuffer<T> {
+    in_use: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: The atomic lease guarantees that only one caller can create a
+// mutable reference to the value at a time. T must be transferable between
+// callers because the lease does not pin access to a particular execution
+// context.
+unsafe impl<T: Send> Sync for ExclusiveBuffer<T> {}
+
+struct BufferLease<'a>(&'a AtomicBool);
+
+impl Drop for BufferLease<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl<T> ExclusiveBuffer<T> {
+    const fn new(value: T) -> Self {
+        Self {
+            in_use: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
+        }
+    }
+
+    fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> Option<R> {
+        self.in_use
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
+        let _lease = BufferLease(&self.in_use);
+
+        // SAFETY: The lease is held for the entire closure. No other caller
+        // can obtain a mutable reference until BufferLease releases it.
+        Some(f(unsafe { &mut *self.value.get() }))
+    }
+}
+
 #[repr(C, align(4))]
 struct AlignedNandPageScratch([u8; PAGE_SIZE + SPARE_SIZE]);
 
-static mut NAND_PAGE_SCRATCH: AlignedNandPageScratch =
-    AlignedNandPageScratch([0; PAGE_SIZE + SPARE_SIZE]);
+static NAND_PAGE_SCRATCH: ExclusiveBuffer<AlignedNandPageScratch> =
+    ExclusiveBuffer::new(AlignedNandPageScratch([0; PAGE_SIZE + SPARE_SIZE]));
 #[unsafe(link_section = ".ccmram.nand")]
-static mut VOLUME_MARKER_BUFFER: [u8; PAGE_SIZE] = [0xFF; PAGE_SIZE];
+static VOLUME_MARKER_BUFFER: ExclusiveBuffer<[u8; PAGE_SIZE]> =
+    ExclusiveBuffer::new([0xFF; PAGE_SIZE]);
 
 static STORAGE_IO_OPERATION: AtomicU32 = AtomicU32::new(0);
 static STORAGE_IO_LOCATION: AtomicU32 = AtomicU32::new(0);
@@ -474,11 +517,15 @@ pub extern "C" fn dhara_nand_is_free(nand: *const DharaNand, page: u32) -> c_int
     if !valid_nand(nand) || page >= PHYSICAL_BLOCKS * PAGES_PER_BLOCK {
         return 0;
     }
-    let scratch = unsafe { &mut (*core::ptr::addr_of_mut!(NAND_PAGE_SCRATCH)).0 };
-    if !nand_fs::read_page(page, 0, scratch) {
-        return 0;
-    }
-    if scratch.iter().all(|&byte| byte == 0xFF) { 1 } else { 0 }
+    NAND_PAGE_SCRATCH
+        .with_mut(|scratch| {
+            let scratch = &mut scratch.0;
+            if !nand_fs::read_page(page, 0, scratch) {
+                return 0;
+            }
+            if scratch.iter().all(|&byte| byte == 0xFF) { 1 } else { 0 }
+        })
+        .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -500,21 +547,27 @@ pub extern "C" fn dhara_nand_read(
         return -1;
     }
 
-    let scratch = unsafe { &mut (*core::ptr::addr_of_mut!(NAND_PAGE_SCRATCH)).0 };
-    if !nand_fs::read_data_page(page, scratch) {
+    let read_ok = NAND_PAGE_SCRATCH.with_mut(|scratch| {
+        let scratch = &mut scratch.0;
+        if !nand_fs::read_data_page(page, scratch) {
+            return false;
+        }
+        if length != 0 {
+            // Dhara may supply an unaligned destination or a partial-page range.
+            // The helper copies only an aligned middle with the FPU word engine.
+            unsafe {
+                crate::copy_words::copy_bytes(
+                    scratch.as_ptr().add(offset),
+                    data,
+                    length,
+                );
+            }
+        }
+        true
+    });
+    if read_ok != Some(true) {
         unsafe { set_error(error, DHARA_E_ECC); }
         return -1;
-    }
-    if length != 0 {
-        // Dhara may supply an unaligned destination or a partial-page range.
-        // The helper copies only an aligned middle with the FPU word engine.
-        unsafe {
-            crate::copy_words::copy_bytes(
-                scratch.as_ptr().add(offset),
-                data,
-                length,
-            );
-        }
     }
     unsafe { set_error(error, 0); }
     0
@@ -535,18 +588,31 @@ pub extern "C" fn dhara_nand_copy(
         return -1;
     }
 
-    let scratch = unsafe { &mut (*core::ptr::addr_of_mut!(NAND_PAGE_SCRATCH)).0 };
-    if !nand_fs::read_data_page(source, scratch) {
-        unsafe { set_error(error, DHARA_E_ECC); }
-        return -1;
+    let copy_ok = NAND_PAGE_SCRATCH.with_mut(|scratch| {
+        let scratch = &mut scratch.0;
+        if !nand_fs::read_data_page(source, scratch) {
+            return Err(DHARA_E_ECC);
+        }
+        if !nand_fs::program_physical_page(destination, &scratch[..PAGE_SIZE]) {
+            return Err(DHARA_E_BAD_BLOCK);
+        }
+        Ok(())
+    });
+    match copy_ok {
+        Some(Ok(())) => {
+            NAND_PROGRAM_COUNT.fetch_add(1, Ordering::Relaxed);
+            unsafe { set_error(error, 0); }
+            0
+        }
+        Some(Err(code)) => {
+            unsafe { set_error(error, code); }
+            -1
+        }
+        None => {
+            unsafe { set_error(error, DHARA_E_BAD_BLOCK); }
+            -1
+        }
     }
-    if !nand_fs::program_physical_page(destination, &scratch[..PAGE_SIZE]) {
-        unsafe { set_error(error, DHARA_E_BAD_BLOCK); }
-        return -1;
-    }
-    NAND_PROGRAM_COUNT.fetch_add(1, Ordering::Relaxed);
-    unsafe { set_error(error, 0); }
-    0
 }
 
 pub struct DharaStorage {
@@ -628,17 +694,24 @@ impl DharaStorage {
         // Start a fresh map only after all usable physical blocks have been
         // erased. The first durable mapping is the private volume signature.
         dhara_map_init();
-        let marker = unsafe { &mut *core::ptr::addr_of_mut!(VOLUME_MARKER_BUFFER) };
-        marker.fill(0xFF);
-        marker[..VOLUME_MARKER.len()].copy_from_slice(VOLUME_MARKER);
-        let mut error = 0i32;
-        let mut provision_phase = 0i32;
-        let provision_result = dhara_map_provision(
-            VOLUME_MARKER_SECTOR,
-            marker,
-            &mut error,
-            &mut provision_phase,
-        );
+        let provision = VOLUME_MARKER_BUFFER.with_mut(|marker| {
+            marker.fill(0xFF);
+            marker[..VOLUME_MARKER.len()].copy_from_slice(VOLUME_MARKER);
+            let mut error = 0i32;
+            let mut phase = 0i32;
+            let result = dhara_map_provision(
+                VOLUME_MARKER_SECTOR,
+                marker,
+                &mut error,
+                &mut phase,
+            );
+            (result, error, phase)
+        });
+        let Some((provision_result, error, provision_phase)) = provision else {
+            FORMAT_FAILURE_STAGE.store(2, Ordering::Release);
+            FORMAT_FAILURE_DETAIL.store(DHARA_E_BAD_BLOCK as u32, Ordering::Release);
+            return Err(crate::nand_fs::InitError::ProvisionFailed);
+        };
         if provision_result != 0 {
             FORMAT_FAILURE_STAGE.store(2, Ordering::Release);
             FORMAT_FAILURE_DETAIL.store(error as u32, Ordering::Release);
@@ -706,11 +779,14 @@ impl DharaStorage {
         // signature. It prevents arbitrary raw-NAND contents from being
         // mistaken for a valid Dhara volume during first provisioning.
         if resumed {
-            let marker = unsafe { &mut *core::ptr::addr_of_mut!(VOLUME_MARKER_BUFFER) };
-            marker.fill(0xFF);
-            let mut error = 0i32;
-            resumed = dhara_map_read(VOLUME_MARKER_SECTOR, marker, &mut error) == 0
-                && &marker[..VOLUME_MARKER.len()] == VOLUME_MARKER;
+            resumed = VOLUME_MARKER_BUFFER
+                .with_mut(|marker| {
+                    marker.fill(0xFF);
+                    let mut error = 0i32;
+                    dhara_map_read(VOLUME_MARKER_SECTOR, marker, &mut error) == 0
+                        && &marker[..VOLUME_MARKER.len()] == VOLUME_MARKER
+                })
+                .unwrap_or(false);
         }
 
         if !resumed {
