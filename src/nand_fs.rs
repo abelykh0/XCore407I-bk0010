@@ -384,12 +384,24 @@ fn ecc_end_chunk() -> u32 {
     }
 }
 
+// Service USB/UVC during long NAND waits without adding work to every
+// GPIO/status-register poll. The interval is a power of two so the check is
+// one bitwise operation; a final service call is made when the wait completes.
+const NAND_SERVICE_POLL_INTERVAL: u32 = 1 << 14;
+
 pub(crate) fn wait_ready_status() -> bool {
-    for _ in 0..TIMEOUT {
+    for poll in 0..TIMEOUT {
         command(0x70);
-        if read_data() & 0x40 != 0 { return true; }
+        if read_data() & 0x40 != 0 {
+            service_io_hook();
+            return true;
+        }
+        if poll & (NAND_SERVICE_POLL_INTERVAL - 1) == NAND_SERVICE_POLL_INTERVAL - 1 {
+            service_io_hook();
+        }
         core::hint::spin_loop();
     }
+    service_io_hook();
     false
 }
 
@@ -407,24 +419,35 @@ fn wait_ready_rb_timeout(timeout: u32) -> bool {
 
     // First observe that the command was accepted and the NAND became busy.
     let mut saw_busy = false;
-    for _ in 0..timeout {
+    for poll in 0..timeout {
         if gpiod.idr().read().bits() & RB_MASK == 0 {
             saw_busy = true;
             break;
         }
-        core::hint::spin_loop();
-    }
-    if !saw_busy {
-        return false;
-    }
-
-    // Then wait for the actual completion edge.
-    for _ in 0..timeout {
-        if gpiod.idr().read().bits() & RB_MASK != 0 {
-            return true;
+        if poll & (NAND_SERVICE_POLL_INTERVAL - 1) == NAND_SERVICE_POLL_INTERVAL - 1 {
+            service_io_hook();
         }
         core::hint::spin_loop();
     }
+    if !saw_busy {
+        service_io_hook();
+        return false;
+    }
+
+    // Then wait for the actual completion edge. Service once per interval
+    // during unusually long operations, and immediately after every wait so
+    // short NAND page reads also yield to the USB/UVC foreground.
+    for poll in 0..timeout {
+        if gpiod.idr().read().bits() & RB_MASK != 0 {
+            service_io_hook();
+            return true;
+        }
+        if poll & (NAND_SERVICE_POLL_INTERVAL - 1) == NAND_SERVICE_POLL_INTERVAL - 1 {
+            service_io_hook();
+        }
+        core::hint::spin_loop();
+    }
+    service_io_hook();
     false
 }
 
