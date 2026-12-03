@@ -90,9 +90,9 @@ fn http_directory_entry_len(name: &[u8], is_dir: bool, size: usize) -> usize {
     if is_dir {
         entry_len += 1; // trailing slash
     } else {
-        let mut digits = [0u8; 10];
-        let digit_count = crate::format::u32_to_decimal(size as u32, &mut digits).len();
-        entry_len += b" (".len() + digit_count + digit_count.saturating_sub(1) / 3 + b" bytes)".len();
+        let mut digits = [0u8; 13];
+        let digit_count = crate::format::u32_to_decimal_grouped(size as u32, &mut digits).len();
+        entry_len += b" (".len() + digit_count + b" bytes)".len();
     }
     entry_len
 }
@@ -119,28 +119,16 @@ fn append_http_escaped(buffer: &mut [u8], length: &mut usize, bytes: &[u8]) {
     }
 }
 
-fn append_http_decimal_formatted(
-    buffer: &mut [u8],
-    length: &mut usize,
-    value: usize,
-    grouped: bool,
-) {
+fn append_http_decimal(buffer: &mut [u8], length: &mut usize, value: usize) {
     let mut digits = [0u8; 10];
     let digits = crate::format::u32_to_decimal(value as u32, &mut digits);
-    for (index, &digit) in digits.iter().enumerate() {
-        if grouped && index != 0 && (digits.len() - index) % 3 == 0 {
-            append_http_bytes(buffer, length, b",");
-        }
-        append_http_bytes(buffer, length, core::slice::from_ref(&digit));
-    }
-}
-
-fn append_http_decimal(buffer: &mut [u8], length: &mut usize, value: usize) {
-    append_http_decimal_formatted(buffer, length, value, false);
+    append_http_bytes(buffer, length, digits);
 }
 
 fn append_http_grouped_decimal(buffer: &mut [u8], length: &mut usize, value: usize) {
-    append_http_decimal_formatted(buffer, length, value, true);
+    let mut digits = [0u8; 13];
+    let digits = crate::format::u32_to_decimal_grouped(value as u32, &mut digits);
+    append_http_bytes(buffer, length, digits);
 }
 
 const HTTP_UPLOAD_CHUNK_SIZE: usize = 2048;

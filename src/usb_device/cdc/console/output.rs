@@ -10,39 +10,14 @@ pub(super) fn write_hex_u32(value: u32) {
     write_status(&digits);
 }
 
-/// Format a 32-bit decimal value into the supplied scratch buffer.
-/// The returned slice contains either plain digits or comma-grouped digits.
-fn format_decimal<'a>(mut value: usize, grouped: bool, digits: &'a mut [u8; 13]) -> &'a [u8] {
-    let mut start = digits.len();
-    let mut group_digits = 0usize;
-
-    loop {
-        start -= 1;
-        digits[start] = b'0' + (value % 10) as u8;
-        value /= 10;
-        group_digits += 1;
-
-        if value == 0 {
-            break;
-        }
-        if grouped && group_digits == 3 {
-            start -= 1;
-            digits[start] = b',';
-            group_digits = 0;
-        }
-    }
-
-    &digits[start..]
-}
-
 pub(super) fn write_decimal(value: usize) {
-    let mut digits = [0u8; 13];
-    write_status(format_decimal(value, false, &mut digits));
+    let mut digits = [0u8; 10];
+    write_status(crate::format::u32_to_decimal(value as u32, &mut digits));
 }
 
 pub(super) fn write_decimal_grouped(value: usize) {
     let mut digits = [0u8; 13];
-    write_status(format_decimal(value, true, &mut digits));
+    write_status(crate::format::u32_to_decimal_grouped(value as u32, &mut digits));
 }
 
 fn write_transfer_duration(seconds: u32) {
@@ -77,13 +52,13 @@ fn append_receive_bytes(buffer: &mut [u8], len: &mut usize, bytes: &[u8]) {
 }
 
 fn append_receive_decimal(buffer: &mut [u8], len: &mut usize, value: usize) {
-    let mut digits = [0u8; 13];
-    append_receive_bytes(buffer, len, format_decimal(value, false, &mut digits));
+    let mut digits = [0u8; 10];
+    append_receive_bytes(buffer, len, crate::format::u32_to_decimal(value as u32, &mut digits));
 }
 
 fn append_receive_grouped(buffer: &mut [u8], len: &mut usize, value: usize) {
     let mut digits = [0u8; 13];
-    append_receive_bytes(buffer, len, format_decimal(value, true, &mut digits));
+    append_receive_bytes(buffer, len, crate::format::u32_to_decimal_grouped(value as u32, &mut digits));
 }
 
 /// Queue one complete receive notification so the caller can retain it if

@@ -690,9 +690,10 @@ if browser_action == FILE_BROWSER_OPEN && !*browser_open {
                 let percent = done.saturating_mul(100) / total;
                 let mut line = [b' '; 32];
                 line[..13].copy_from_slice(b"F2: NAND SCAN");
-                line[13] = b'0' + ((percent / 100) % 10) as u8;
-                line[14] = b'0' + ((percent / 10) % 10) as u8;
-                line[15] = b'0' + (percent % 10) as u8;
+                let mut digits = [0u8; 10];
+                let digits = xcore407i_blinker::format::u32_to_decimal(percent % 1000, &mut digits);
+                line[13..16].fill(b'0');
+                line[16 - digits.len()..16].copy_from_slice(digits);
                 line[16] = b'%';
                 show_file_browser_line(27, &line, false);
             }
