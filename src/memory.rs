@@ -54,19 +54,19 @@ const _: () = assert!(
 );
 
 pub(crate) fn canvas_main_ptr() -> *mut u8 {
-    unsafe { core::ptr::addr_of_mut!(DEMO_CANVAS.0).cast::<u8>() }
+    core::ptr::addr_of_mut!(DEMO_CANVAS.0).cast::<u8>()
 }
 
 pub(crate) fn canvas_main_const_ptr() -> *const u8 {
-    unsafe { core::ptr::addr_of!(DEMO_CANVAS.0).cast::<u8>() }
+    core::ptr::addr_of!(DEMO_CANVAS.0).cast::<u8>()
 }
 
 pub(crate) fn canvas_tail_ptr() -> *mut u8 {
-    unsafe { core::ptr::addr_of_mut!(DEMO_CANVAS_TAIL.canvas.0).cast::<u8>() }
+    core::ptr::addr_of_mut!(DEMO_CANVAS_TAIL.canvas.0).cast::<u8>()
 }
 
 pub(crate) fn canvas_tail_const_ptr() -> *const u8 {
-    unsafe { core::ptr::addr_of!(DEMO_CANVAS_TAIL.canvas.0).cast::<u8>() }
+    core::ptr::addr_of!(DEMO_CANVAS_TAIL.canvas.0).cast::<u8>()
 }
 
 #[allow(dead_code)]
@@ -85,7 +85,7 @@ pub(crate) fn ethernet_http_storage_ptr() -> *mut u8 {
 }
 
 pub(crate) fn ethernet_socket_storage_ptr() -> *mut u8 {
-    unsafe { core::ptr::addr_of_mut!(DEMO_CANVAS_TAIL.cpu).cast::<u8>() }
+    core::ptr::addr_of_mut!(DEMO_CANVAS_TAIL.cpu).cast::<u8>()
 }
 
 /// Exclusive lease for the canvas region reused by one ZMODEM transfer.
