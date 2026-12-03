@@ -5,15 +5,10 @@
 
 /// Standard IEEE 802.3 Clause 22 registers.
 pub(super) mod register {
-    pub const BASIC_CONTROL: u8 = 0x00;
     /// Link and autonegotiation-complete status bits are latch-low.
     pub const BASIC_STATUS: u8 = 0x01;
     pub const PHY_ID1: u8 = 0x02;
     pub const PHY_ID2: u8 = 0x03;
-    pub const AUTO_NEGOTIATION_ADVERTISEMENT: u8 = 0x04;
-    pub const AUTO_NEGOTIATION_PARTNER_ABILITY: u8 = 0x05;
-    pub const AUTO_NEGOTIATION_EXPANSION: u8 = 0x06;
-    pub const AUTO_NEGOTIATION_NEXT_PAGE: u8 = 0x07;
     /// DP83848 vendor-specific PHY Status Register.
     pub const PHY_STATUS: u8 = 0x10;
 }

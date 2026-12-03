@@ -9,7 +9,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use stm32f4xx_hal::pac;
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
-use super::phy::{self, identification, phy_status, register as phy_register, Mdio};
+use super::phy::{self, Mdio};
 pub use super::phy::PhyStatus;
 
 const MII_CR_DIV_102: u32 = 0b100 << 2;
