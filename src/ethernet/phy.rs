@@ -50,65 +50,6 @@ pub struct PhyStatus {
     pub mdio_timeout: bool,
 }
 
-
-/// Safe interface to the IEEE 802.3 Clause 22 management bus.
-pub(super) trait Mdio {
-    fn read(&mut self, phy_address: u8, register: u8) -> Option<u16>;
-}
-
-/// Scan all 32 Clause 22 addresses for the configured DP83848 identifier.
-pub(super) fn probe<M: Mdio>(mdio: &mut M) -> PhyStatus {
-    for address in 0u8..32 {
-        let id1 = match mdio.read(address, register::PHY_ID1) {
-            Some(value) => value,
-            None => return empty_status(true),
-        };
-        if id1 != identification::ID1 { continue; }
-        let id2 = match mdio.read(address, register::PHY_ID2) {
-            Some(value) => value,
-            None => return empty_status(true),
-        };
-        if id2 & identification::ID2_MASK != identification::ID2 { continue; }
-
-        // BMSR link and autonegotiation bits are latch-low; read twice.
-        if mdio.read(address, register::BASIC_STATUS).is_none() {
-            return empty_status(true);
-        }
-        let bmsr = match mdio.read(address, register::BASIC_STATUS) {
-            Some(value) => value,
-            None => return empty_status(true),
-        };
-        let physts = match mdio.read(address, register::PHY_STATUS) {
-            Some(value) => value,
-            None => return empty_status(true),
-        };
-        return PhyStatus { found: true, address, id1, id2, bmsr, physts, mdio_timeout: false };
-    }
-    empty_status(false)
-}
-
-fn empty_status(mdio_timeout: bool) -> PhyStatus {
-    PhyStatus { found: false, address: 0xff, id1: 0, id2: 0, bmsr: 0, physts: 0, mdio_timeout }
-}
-
-/// Wait a bounded number of polls for link and autonegotiation completion.
-pub(super) fn wait_for_negotiation<M: Mdio>(mdio: &mut M, mut phy: PhyStatus) -> PhyStatus {
-    const POLLS: u32 = 5_000;
-    const DELAY: u32 = 50_000;
-    for _ in 0..POLLS {
-        let _ = mdio.read(phy.address, register::BASIC_STATUS);
-        if let Some(value) = mdio.read(phy.address, register::BASIC_STATUS) {
-            phy.bmsr = value;
-        } else { break; }
-        if let Some(value) = mdio.read(phy.address, register::PHY_STATUS) {
-            phy.physts = value;
-        } else { break; }
-        if phy.negotiation_complete() { break; }
-        for _ in 0..DELAY { core::hint::spin_loop(); }
-    }
-    phy
-}
-
 impl PhyStatus {
     /// Both standard and vendor status registers report completed negotiation
     /// and a valid link.

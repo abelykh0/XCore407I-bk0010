@@ -12,8 +12,6 @@ use smoltcp::time::Instant;
 use super::phy::{self, identification, phy_status, register as phy_register, Mdio};
 pub use super::phy::PhyStatus;
 
-const MII_CR_DIV_102: u32 = 0b100 << 2;
-
 const MDIO_TIMEOUT: u32 = 1_000_000;
 
 const RX_COUNT: usize = 2;
@@ -92,8 +90,10 @@ pub fn initialize() -> bool {
         (*pac::RCC::PTR).ahb1rstr().modify(|_, w| w.ethmacrst().clear_bit());
         let _ = read_volatile((*pac::RCC::PTR).ahb1rstr().as_ptr());
 
-        (*pac::ETHERNET_MAC::PTR).macmiiar().write(|w| w.bits(MII_CR_DIV_102));
-        let phy = probe_dp83848();
+        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| {
+            w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit()
+        });
+        let phy = phy::probe(&mut Stm32Mdio);
         if !phy.found || phy.mdio_timeout {
             return false;
         }
@@ -337,15 +337,10 @@ pub fn is_initialized() -> bool {
 }
 
 /// Result of a bounded MDIO scan for the board's DP83848 PHY.
+/// Probe the DP83848 using the already-enabled STM32 MAC MDIO controller.
+///
+/// Call after Ethernet MAC clocks and the MDIO clock divider have been configured.
 pub fn probe_dp83848() -> PhyStatus {
-    unsafe {
-        (*pac::RCC::PTR).apb2enr().modify(|_, w| w.syscfgen().set_bit());
-        (*pac::RCC::PTR).ahb1enr().modify(|_, w| w.ethmacen().set_bit());
-        let _ = (*pac::RCC::PTR).ahb1enr().read();
-        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| {
-            w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit()
-        });
-    }
     phy::probe(&mut Stm32Mdio)
 }
 
