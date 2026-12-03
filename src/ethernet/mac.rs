@@ -4,7 +4,7 @@
 //! configures the MAC from the negotiated DP83848 link parameters.
 
 use core::marker::PhantomData;
-use core::ptr::{addr_of_mut, read_volatile, write_volatile};
+use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use stm32f4xx_hal::pac;
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
@@ -15,46 +15,8 @@ pub use super::phy::PhyStatus;
 const MII_CR_DIV_102: u32 = 0b100 << 2;
 const MDIO_TIMEOUT: u32 = 1_000_000;
 
-const RX_COUNT: usize = 2;
-const FRAME_CAPACITY: usize = 1536;
-const DESC_OWN: u32 = 1 << 31;
-const RX_DESC_FS: u32 = 1 << 9;
-const RX_DESC_LS: u32 = 1 << 8;
-const RX_DESC_ES: u32 = 1 << 15;
-const RX_DESC_FL_SHIFT: u32 = 16;
-const RX_DESC_RCH: u32 = 1 << 14;
-const TX_DESC_TCH: u32 = 1 << 20;
-const TX_DESC_FS: u32 = 1 << 28;
-const TX_DESC_LS: u32 = 1 << 29;
-const TX_DESC_IC: u32 = 1 << 30;
-
 pub(super) const MAC_ADDRESS: [u8; 6] = [0x02, 0x12, 0x09, 0x40, 0x70, 0x01];
 
-
-#[repr(C, align(8))]
-struct DmaDescriptor {
-    words: [u32; 4],
-}
-
-#[repr(C, align(4))]
-struct FrameBuffer([u8; FRAME_CAPACITY]);
-
-// DMA descriptors and packet buffers occupy DMA-accessible DEMO_CANVAS.
-// HTTP/TCP byte buffers follow them in main SRAM; only socket metadata lives
-// in CCM, which the Ethernet DMA cannot access.
-#[repr(C, align(8))]
-struct EthernetDmaStorage {
-    rx_descriptors: [DmaDescriptor; RX_COUNT],
-    rx_buffers: [FrameBuffer; RX_COUNT],
-    tx_descriptor: DmaDescriptor,
-    tx_buffer: FrameBuffer,
-}
-
-const _: () = assert!(core::mem::size_of::<EthernetDmaStorage>() <= crate::memory::CDC_ETHERNET_DMA_STORAGE_BYTES);
-
-fn dma_storage_ptr() -> *mut EthernetDmaStorage {
-    crate::memory::ethernet_dma_storage_ptr().cast()
-}
 
 static MAC_DMA_READY: AtomicBool = AtomicBool::new(false);
 
@@ -104,30 +66,8 @@ pub fn initialize() -> bool {
         // prevent the Ethernet stack from starting.
         let phy = phy::wait_for_negotiation(&mut Stm32Mdio, phy);
 
-        // Software-owned, chained descriptor rings. Enhanced descriptors are
-        // disabled; each descriptor is the four-word basic format from RM0090.
-        let dma = dma_storage_ptr();
-        let rx_desc = addr_of_mut!((*dma).rx_descriptors).cast::<DmaDescriptor>();
-        let rx_buf = addr_of_mut!((*dma).rx_buffers).cast::<FrameBuffer>();
-        for i in 0..RX_COUNT {
-            let desc = rx_desc.add(i);
-            let next = rx_desc.add((i + 1) % RX_COUNT);
-            let buffer = rx_buf.add(i);
-            write_volatile(addr_of_mut!((*desc).words[1]), RX_DESC_RCH | FRAME_CAPACITY as u32);
-            write_volatile(addr_of_mut!((*desc).words[2]), (*buffer).0.as_mut_ptr() as u32);
-            write_volatile(addr_of_mut!((*desc).words[3]), next as u32);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-        }
-
-        let tx_desc = addr_of_mut!((*dma).tx_descriptor);
-        let tx_buf = addr_of_mut!((*dma).tx_buffer);
-        // In the STM32F4 basic descriptor format, TCH is TDES0 bit 20.
-        // TDES1 holds only the buffer byte counts.
-        write_volatile(addr_of_mut!((*tx_desc).words[0]), TX_DESC_TCH);
-        write_volatile(addr_of_mut!((*tx_desc).words[1]), 0);
-        write_volatile(addr_of_mut!((*tx_desc).words[2]), (*tx_buf).0.as_mut_ptr() as u32);
-        write_volatile(addr_of_mut!((*tx_desc).words[3]), tx_desc as u32);
+        // Initialize the fixed DMA descriptor rings and packet buffers.
+        let (rx_desc, tx_desc) = super::dma::initialize_descriptors();
 
         // DMA software reset, then conservative fixed-burst configuration.
         (*pac::ETHERNET_DMA::PTR).dmabmr().write(|w| w.bits(1));
@@ -164,8 +104,8 @@ pub fn initialize() -> bool {
                 .rsf().set_bit()
                 .dtcefd().set_bit()
         });
-        write_volatile((*pac::ETHERNET_DMA::PTR).dmardlar().as_ptr(), rx_desc as u32);
-        write_volatile((*pac::ETHERNET_DMA::PTR).dmatdlar().as_ptr(), tx_desc as u32);
+        write_volatile((*pac::ETHERNET_DMA::PTR).dmardlar().as_ptr(), rx_desc);
+        write_volatile((*pac::ETHERNET_DMA::PTR).dmatdlar().as_ptr(), tx_desc);
         (*pac::ETHERNET_DMA::PTR).dmaier().write(|w| {
             w.tie().clear_bit()
                 .tpsie().clear_bit()
@@ -383,25 +323,16 @@ impl EthernetDevice {
     pub const fn new() -> Self { Self { rx_index: 0 } }
 
     fn rx_ready(&mut self) -> Option<(usize, usize)> {
-        unsafe {
-            let desc = addr_of_mut!((*dma_storage_ptr()).rx_descriptors).cast::<DmaDescriptor>().add(self.rx_index);
-            let status = read_volatile(addr_of_mut!((*desc).words[0]));
-            if status & DESC_OWN != 0 { return None; }
-            let length = ((status >> RX_DESC_FL_SHIFT) & 0x3fff) as usize;
-            if status & RX_DESC_ES != 0 || status & (RX_DESC_FS | RX_DESC_LS) != (RX_DESC_FS | RX_DESC_LS)
-                || length < 14 || length > FRAME_CAPACITY
-            {
-                write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-                self.rx_index = (self.rx_index + 1) % RX_COUNT;
-                write_volatile((*pac::ETHERNET_DMA::PTR).dmarpdr().as_ptr(), 0);
-                return None;
-            }
-            Some((self.rx_index, length))
+        let ready = super::dma::rx_ready(self.rx_index)?;
+        if ready.is_none() {
+            self.rx_index = (self.rx_index + 1) % super::dma::RX_COUNT;
+            return None;
         }
+        ready.map(|length| (self.rx_index, length))
     }
 
     fn tx_ready() -> bool {
-        unsafe { read_volatile(addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[0])) & DESC_OWN == 0 }
+        super::dma::tx_ready()
     }
 }
 
@@ -416,7 +347,7 @@ impl Device for EthernetDevice {
     fn receive(&mut self, _timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
         if !is_initialized() || !Self::tx_ready() { return None; }
         let (index, length) = self.rx_ready()?;
-        self.rx_index = (index + 1) % RX_COUNT;
+        self.rx_index = (index + 1) % super::dma::RX_COUNT;
         Some((
             EthernetRxToken { index, length, _borrow: PhantomData },
             EthernetTxToken { _borrow: PhantomData },
@@ -449,17 +380,7 @@ pub struct EthernetRxToken<'a> {
 
 impl RxToken for EthernetRxToken<'_> {
     fn consume<R, F>(self, f: F) -> R where F: FnOnce(&[u8]) -> R {
-        unsafe {
-            let buffer = addr_of_mut!((*dma_storage_ptr()).rx_buffers).cast::<FrameBuffer>().add(self.index);
-            let bytes = core::slice::from_raw_parts((*buffer).0.as_ptr(), self.length);
-            let result = f(bytes);
-            let desc = addr_of_mut!((*dma_storage_ptr()).rx_descriptors).cast::<DmaDescriptor>().add(self.index);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-            cortex_m::asm::dsb();
-            write_volatile((*pac::ETHERNET_DMA::PTR).dmarpdr().as_ptr(), 0);
-            result
-        }
+        super::dma::consume_rx(self.index, self.length, f)
     }
 }
 
@@ -469,25 +390,7 @@ pub struct EthernetTxToken<'a> {
 
 impl TxToken for EthernetTxToken<'_> {
     fn consume<R, F>(self, length: usize, f: F) -> R where F: FnOnce(&mut [u8]) -> R {
-        assert!(length <= FRAME_CAPACITY);
-        unsafe {
-            let buffer = addr_of_mut!((*dma_storage_ptr()).tx_buffer);
-            let bytes = core::slice::from_raw_parts_mut((*buffer).0.as_mut_ptr(), length);
-            let result = f(bytes);
-            // TDES1 holds the buffer byte count; TCH is in TDES0 on STM32F4.
-            write_volatile(addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[1]), length as u32);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            cortex_m::asm::dsb();
-            // Give the chained descriptor to DMA only after its buffer is ready.
-            write_volatile(
-                addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[0]),
-                DESC_OWN | TX_DESC_TCH | TX_DESC_FS | TX_DESC_LS | TX_DESC_IC,
-            );
-            // The STM32F4 HAL writes the next free TX descriptor address
-            // to DMATPDR when issuing transmit poll demand.
-            write_volatile((*pac::ETHERNET_DMA::PTR).dmatpdr().as_ptr(), addr_of_mut!((*dma_storage_ptr()).tx_descriptor) as u32);
-            result
-        }
+        super::dma::consume_tx(length, f)
     }
 }
 
