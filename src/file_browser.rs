@@ -159,9 +159,6 @@ pub(crate) fn reset_emulator_ui() {
 }
  
 unsafe extern "C" {
-    safe fn bk_load_bin_prepare(load_addr: u16, data_len: u16) -> i32;
-    safe fn bk_load_bin_write(load_addr: u16, offset: u32, data: *const u8, length: usize) -> i32;
-    safe fn bk_load_bin_finish(load_addr: u16, data_len: u16) -> i32;
     static mut RamBuffer: [u8; 0x4000];
 }
 
@@ -435,13 +432,13 @@ pub(crate) fn load_file_from_path(path_bytes: &[u8]) -> Result<(), ()> {
                         return Err(littlefs2::io::Error::IO);
                     }
                     // The complete F3 image (0x0200..0x6FFF) is recognized by
-                    // bk_load_bin_prepare(), which selects extended memory before
+                    // bk_loader::prepare(), which selects extended memory before
                     // the payload reaches the 0x4000 boundary.
 
                     // The BK monitor stores the received header in system
                     // cells 264/266 before receiving the payload. Keep that
                     // ordering so payload bytes targeting those cells win.
-                    if bk_load_bin_prepare(load_addr, data_len as u16) != 0 {
+                    if xcore407i_blinker::emulator::bk_loader::prepare(load_addr, data_len as u16).is_err() {
                         return Err(littlefs2::io::Error::IO);
                     }
 
@@ -453,14 +450,14 @@ pub(crate) fn load_file_from_path(path_bytes: &[u8]) -> Result<(), ()> {
                         if count == 0 {
                             return Err(littlefs2::io::Error::IO);
                         }
-                        if bk_load_bin_write(load_addr, written, header.as_ptr(), count) != 0 {
+                        if xcore407i_blinker::emulator::bk_loader::write(load_addr, written, &header[..count]).is_err() {
                             return Err(littlefs2::io::Error::IO);
                         }
                         written += count as u32;
                         remaining -= count;
                     }
 
-                    if bk_load_bin_finish(load_addr, data_len as u16) < 0 {
+                    if xcore407i_blinker::emulator::bk_loader::finish(load_addr, data_len as u16).is_err() {
                         return Err(littlefs2::io::Error::IO);
                     }
                     Ok(())
