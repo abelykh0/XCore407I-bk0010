@@ -17,7 +17,7 @@ include!(concat!(env!("OUT_DIR"), "/tusb_bindings.rs"));
 
 /// Run the TinyUSB device task from thread context.
 #[inline]
-pub(crate) fn device_task(timeout_ms: u32, in_isr: bool) {
+pub fn device_task(timeout_ms: u32, in_isr: bool) {
     // SAFETY: TinyUSB owns its internal device task state; this call does not
     // retain pointers supplied by Rust.
     unsafe { tud_task_ext(timeout_ms, in_isr); }
@@ -25,7 +25,7 @@ pub(crate) fn device_task(timeout_ms: u32, in_isr: bool) {
 
 /// Run the TinyUSB host task from thread context.
 #[inline]
-pub(crate) fn host_task(timeout_ms: u32, in_isr: bool) {
+pub fn host_task(timeout_ms: u32, in_isr: bool) {
     // SAFETY: TinyUSB owns its internal host task state; this call does not
     // retain pointers supplied by Rust.
     unsafe { tuh_task_ext(timeout_ms, in_isr); }
@@ -33,7 +33,7 @@ pub(crate) fn host_task(timeout_ms: u32, in_isr: bool) {
 
 /// Initialize a TinyUSB host root port using an owned configuration value.
 #[inline]
-pub(crate) fn host_root_port_init(
+pub fn host_root_port_init(
     port: u8,
     config: tusb_rhport_init_t,
 ) -> bool {
@@ -44,7 +44,7 @@ pub(crate) fn host_root_port_init(
 
 /// Initialize a TinyUSB device root port using an owned configuration value.
 #[inline]
-pub(crate) fn device_root_port_init(
+pub fn device_root_port_init(
     port: u8,
     config: tusb_rhport_init_t,
 ) -> bool {
@@ -55,7 +55,7 @@ pub(crate) fn device_root_port_init(
 
 /// Deinitialize a TinyUSB host root port.
 #[inline]
-pub(crate) fn host_deinit(port: u8) -> bool {
+pub fn host_deinit(port: u8) -> bool {
     // SAFETY: TinyUSB manages the lifetime of its internal host state.
     unsafe { tuh_deinit(port) }
 }
@@ -63,7 +63,7 @@ pub(crate) fn host_deinit(port: u8) -> bool {
 
 /// Dispatch the TinyUSB host-controller interrupt.
 #[inline]
-pub(crate) fn host_interrupt_handler(port: u8, in_isr: bool) {
+pub fn host_interrupt_handler(port: u8, in_isr: bool) {
     // SAFETY: The handler uses TinyUSB's global host-controller state and
     // does not receive pointers from the caller.
     unsafe { hcd_int_handler(port, in_isr) }
@@ -71,7 +71,7 @@ pub(crate) fn host_interrupt_handler(port: u8, in_isr: bool) {
 
 /// Dispatch the TinyUSB device-controller interrupt.
 #[inline]
-pub(crate) fn device_interrupt_handler(port: u8, in_isr: bool) {
+pub fn device_interrupt_handler(port: u8, in_isr: bool) {
     // SAFETY: The handler uses TinyUSB's global device-controller state and
     // does not receive pointers from the caller.
     unsafe { tusb_int_handler(port, in_isr) }
