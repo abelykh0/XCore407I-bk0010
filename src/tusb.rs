@@ -20,7 +20,7 @@ include!(concat!(env!("OUT_DIR"), "/tusb_bindings.rs"));
 pub(crate) fn device_task(timeout_ms: u32, in_isr: bool) {
     // SAFETY: TinyUSB owns its internal device task state; this call does not
     // retain pointers supplied by Rust.
-    unsafe { tud_task_ext(timeout_ms, in_isr) }
+    unsafe { tud_task_ext(timeout_ms, in_isr); }
 }
 
 /// Run the TinyUSB host task from thread context.
@@ -28,7 +28,7 @@ pub(crate) fn device_task(timeout_ms: u32, in_isr: bool) {
 pub(crate) fn host_task(timeout_ms: u32, in_isr: bool) {
     // SAFETY: TinyUSB owns its internal host task state; this call does not
     // retain pointers supplied by Rust.
-    unsafe { tuh_task_ext(timeout_ms, in_isr) }
+    unsafe { tuh_task_ext(timeout_ms, in_isr); }
 }
 
 /// Initialize a TinyUSB host root port using an owned configuration value.
