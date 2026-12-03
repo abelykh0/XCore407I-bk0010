@@ -9,14 +9,12 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use stm32f4xx_hal::pac;
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
-use super::phy::{identification, phy_status, register as phy_register};
+use super::phy::{self, identification, phy_status, register as phy_register, Mdio};
 pub use super::phy::PhyStatus;
 
 const MII_CR_DIV_102: u32 = 0b100 << 2;
 
 const MDIO_TIMEOUT: u32 = 1_000_000;
-const PHY_NEGOTIATION_POLLS: u32 = 5_000;
-const PHY_NEGOTIATION_DELAY: u32 = 50_000;
 
 const RX_COUNT: usize = 2;
 const FRAME_CAPACITY: usize = 1536;
@@ -103,7 +101,7 @@ pub fn initialize() -> bool {
         // Wait a bounded interval so a late link negotiation cannot leave MACCR
         // configured differently from the PHY. A disconnected cable must not
         // prevent the Ethernet stack from starting.
-        let phy = wait_for_phy_negotiation(phy);
+        let phy = phy::wait_for_negotiation(&mut Stm32Mdio, phy);
 
         // Software-owned, chained descriptor rings. Enhanced descriptors are
         // disabled; each descriptor is the four-word basic format from RM0090.
@@ -344,65 +342,19 @@ pub fn probe_dp83848() -> PhyStatus {
         (*pac::RCC::PTR).apb2enr().modify(|_, w| w.syscfgen().set_bit());
         (*pac::RCC::PTR).ahb1enr().modify(|_, w| w.ethmacen().set_bit());
         let _ = (*pac::RCC::PTR).ahb1enr().read();
-        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit());
-
-        for address in 0u8..32 {
-            let id1 = match mdio_read(address, phy_register::PHY_ID1) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            if id1 != identification::ID1 { continue; }
-            let id2 = match mdio_read(address, phy_register::PHY_ID2) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            if id2 & identification::ID2_MASK != identification::ID2 { continue; }
-            let _ = match mdio_read(address, phy_register::BASIC_STATUS) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            let bmsr = match mdio_read(address, phy_register::BASIC_STATUS) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            let physts = match mdio_read(address, phy_register::PHY_STATUS) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            return PhyStatus { found: true, address, id1, id2, bmsr, physts, mdio_timeout: false };
-        }
+        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| {
+            w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit()
+        });
     }
-    empty_status(false)
+    phy::probe(&mut Stm32Mdio)
 }
 
-fn empty_status(mdio_timeout: bool) -> PhyStatus {
-    PhyStatus { found: false, address: 0xff, id1: 0, id2: 0, bmsr: 0, physts: 0, mdio_timeout }
-}
+struct Stm32Mdio;
 
-/// Wait for DP83848 link and autonegotiation completion without blocking startup
-/// indefinitely. Returns the most recent PHY status even if the wait expires.
-fn wait_for_phy_negotiation(mut phy: PhyStatus) -> PhyStatus {
-    for _ in 0..PHY_NEGOTIATION_POLLS {
-        // BMSR link and autoneg-complete bits are latch-low; read twice.
-        let _ = mdio_read(phy.address, phy_register::BASIC_STATUS);
-        if let Some(bmsr) = mdio_read(phy.address, phy_register::BASIC_STATUS) {
-            phy.bmsr = bmsr;
-        } else {
-            break;
-        }
-        if let Some(physts) = mdio_read(phy.address, phy_register::PHY_STATUS) {
-            phy.physts = physts;
-        } else {
-            break;
-        }
-        if phy.negotiation_complete() {
-            break;
-        }
-        for _ in 0..PHY_NEGOTIATION_DELAY {
-            core::hint::spin_loop();
-        }
+impl Mdio for Stm32Mdio {
+    fn read(&mut self, phy_address: u8, register: u8) -> Option<u16> {
+        mdio_read(phy_address, register)
     }
-    phy
 }
 
 fn mdio_read(phy_address: u8, register: u8) -> Option<u16> {
