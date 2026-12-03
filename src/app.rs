@@ -68,7 +68,7 @@ fn service_cdc_scan_io() {
 
 fn service_file_browser_io() {
     tusb::device_task(1, false);
-    unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
+    xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
     if USB_FS_READY.load(Ordering::Acquire) && USB_HOST_TASK_PENDING.swap(false, Ordering::AcqRel) {
         tusb::host_task(0, false);
     } else {
@@ -614,7 +614,7 @@ pub fn run() -> ! {
         // Drain TinyUSB device control/bus events in thread context. ISO data
         // endpoints are re-armed directly by their class xfer_isr callbacks.
         tusb::device_task(1, false);
-        unsafe { xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1); }
+        xcore407i_blinker::usb_device::uvc_nv12::xcore_tud_uvc_task(1);
 
         // Service the USB FS host in thread context. TIM3 only schedules this
         // work; the host task must never run from the timer ISR.
