@@ -659,7 +659,6 @@ pub(crate) fn process_open_action(
     browser_count: &mut usize,
     browser_selected: &mut usize,
     browser_files: &mut [BrowserFile; MAX_BROWSER_FILES],
-    service_io: fn(),
 ) {
 if browser_action == FILE_BROWSER_OPEN && !*browser_open {
     // Enter the browser visibly before any NAND/Dhara/LittleFS work.
@@ -700,7 +699,6 @@ if browser_action == FILE_BROWSER_OPEN && !*browser_open {
                 line[16] = b'%';
                 show_file_browser_line(27, &line, false);
             }
-            service_io();
         },
     );
 
