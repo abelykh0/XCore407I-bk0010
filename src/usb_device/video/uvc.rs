@@ -12,7 +12,7 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, Ordering};
 pub const CONTROL_INTERFACE: u8 = 0;
 pub const STREAMING_INTERFACE: u8 = 1;
 pub const ENDPOINT_IN: u8 = 0x81;
-pub const MAX_PACKET_SIZE: u16 = 768;
+pub const MAX_PACKET_SIZE: u16 = 1024;
 pub const ISO_PACKETS_PER_MICROFRAME: u8 = 3;
 pub const VS_TOTAL_LENGTH: u16 = 77;
 pub const NV12_GUID: [u8; 16] = [
