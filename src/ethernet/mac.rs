@@ -9,14 +9,11 @@ use core::sync::atomic::{AtomicBool, Ordering};
 use stm32f4xx_hal::pac;
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
+use super::phy::{identification, phy_status, register as phy_register};
+pub use super::phy::PhyStatus;
 
 const MII_CR_DIV_102: u32 = 0b100 << 2;
 
-const DP83848_PHYSTS_LINK: u16 = 1 << 0;
-const DP83848_PHYSTS_SPEED_10_MBPS: u16 = 1 << 1;
-const DP83848_PHYSTS_FULL_DUPLEX: u16 = 1 << 2;
-const DP83848_PHYSTS_AUTONEG_COMPLETE: u16 = 1 << 4;
-const PHY_BMSR_AUTONEG_COMPLETE: u16 = 1 << 5;
 const MDIO_TIMEOUT: u32 = 1_000_000;
 const PHY_NEGOTIATION_POLLS: u32 = 5_000;
 const PHY_NEGOTIATION_DELAY: u32 = 50_000;
@@ -36,14 +33,6 @@ const TX_DESC_IC: u32 = 1 << 30;
 
 pub(super) const MAC_ADDRESS: [u8; 6] = [0x02, 0x12, 0x09, 0x40, 0x70, 0x01];
 
-const MII_REG_BMSR: u8 = 0x01;
-const MII_REG_PHY_ID1: u8 = 0x02;
-const MII_REG_PHY_ID2: u8 = 0x03;
-const DP83848_REG_PHYSTS: u8 = 0x10;
-
-const DP83848_ID1: u16 = 0x2000;
-const DP83848_ID2_MASK: u16 = 0xfff0;
-const DP83848_ID2: u16 = 0x5c90;
 
 #[repr(C, align(8))]
 struct DmaDescriptor {
@@ -68,17 +57,6 @@ const _: () = assert!(core::mem::size_of::<EthernetDmaStorage>() <= crate::memor
 
 fn dma_storage_ptr() -> *mut EthernetDmaStorage {
     crate::memory::ethernet_dma_storage_ptr().cast()
-}
-
-#[derive(Clone, Copy)]
-pub struct PhyStatus {
-    pub found: bool,
-    pub address: u8,
-    pub id1: u16,
-    pub id2: u16,
-    pub bmsr: u16,
-    pub physts: u16,
-    pub mdio_timeout: bool,
 }
 
 static MAC_DMA_READY: AtomicBool = AtomicBool::new(false);
@@ -227,7 +205,7 @@ pub fn initialize() -> bool {
         // Match the PHY only after link and autonegotiation are both valid.
         // If there is no negotiated link, use the conservative 10 Mb/s half-
         // duplex mode until a later link-state update is implemented.
-        let negotiated = phy.physts & (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK) == (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK);
+        let negotiated = phy.status_valid_for_mac();
 
         // Match the STM32F4 HAL register synchronization sequence. The MAC
         // configuration crosses into the TX_CLK/RX_CLK clock domain; ST waits
@@ -239,10 +217,10 @@ pub fn initialize() -> bool {
                 .apcs().set_bit()
                 .rd().clear_bit()
                 .ipco().clear_bit()
-                .dm().bit(negotiated && phy.physts & DP83848_PHYSTS_FULL_DUPLEX != 0)
+                .dm().bit(negotiated && phy.is_full_duplex())
                 .lm().clear_bit()
                 .rod().clear_bit()
-                .fes().bit(negotiated && phy.physts & DP83848_PHYSTS_SPEED_10_MBPS == 0)
+                .fes().bit(negotiated && phy.is_100_mbps())
                 .csd().clear_bit()
                 .jd().clear_bit()
                 .wd().clear_bit()
@@ -369,25 +347,25 @@ pub fn probe_dp83848() -> PhyStatus {
         (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit());
 
         for address in 0u8..32 {
-            let id1 = match mdio_read(address, MII_REG_PHY_ID1) {
+            let id1 = match mdio_read(address, phy_register::PHY_ID1) {
                 Some(value) => value,
                 None => return empty_status(true),
             };
-            if id1 != DP83848_ID1 { continue; }
-            let id2 = match mdio_read(address, MII_REG_PHY_ID2) {
+            if id1 != identification::ID1 { continue; }
+            let id2 = match mdio_read(address, phy_register::PHY_ID2) {
                 Some(value) => value,
                 None => return empty_status(true),
             };
-            if id2 & DP83848_ID2_MASK != DP83848_ID2 { continue; }
-            let _ = match mdio_read(address, MII_REG_BMSR) {
+            if id2 & identification::ID2_MASK != identification::ID2 { continue; }
+            let _ = match mdio_read(address, phy_register::BASIC_STATUS) {
                 Some(value) => value,
                 None => return empty_status(true),
             };
-            let bmsr = match mdio_read(address, MII_REG_BMSR) {
+            let bmsr = match mdio_read(address, phy_register::BASIC_STATUS) {
                 Some(value) => value,
                 None => return empty_status(true),
             };
-            let physts = match mdio_read(address, DP83848_REG_PHYSTS) {
+            let physts = match mdio_read(address, phy_register::PHY_STATUS) {
                 Some(value) => value,
                 None => return empty_status(true),
             };
@@ -406,20 +384,18 @@ fn empty_status(mdio_timeout: bool) -> PhyStatus {
 fn wait_for_phy_negotiation(mut phy: PhyStatus) -> PhyStatus {
     for _ in 0..PHY_NEGOTIATION_POLLS {
         // BMSR link and autoneg-complete bits are latch-low; read twice.
-        let _ = mdio_read(phy.address, MII_REG_BMSR);
-        if let Some(bmsr) = mdio_read(phy.address, MII_REG_BMSR) {
+        let _ = mdio_read(phy.address, phy_register::BASIC_STATUS);
+        if let Some(bmsr) = mdio_read(phy.address, phy_register::BASIC_STATUS) {
             phy.bmsr = bmsr;
         } else {
             break;
         }
-        if let Some(physts) = mdio_read(phy.address, DP83848_REG_PHYSTS) {
+        if let Some(physts) = mdio_read(phy.address, phy_register::PHY_STATUS) {
             phy.physts = physts;
         } else {
             break;
         }
-        if phy.bmsr & PHY_BMSR_AUTONEG_COMPLETE != 0
-            && phy.physts & (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK) == (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK)
-        {
+        if phy.negotiation_complete() {
             break;
         }
         for _ in 0..PHY_NEGOTIATION_DELAY {

@@ -8,6 +8,7 @@ use smoltcp::time::Instant;
 
 mod http;
 mod mac;
+mod phy;
 pub use http::{
     HttpDownloadState, HttpUploadState, http_poll_diagnostics, http_upload_diagnostics,
 };
