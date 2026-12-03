@@ -77,7 +77,7 @@ impl PcmResampler {
             if self.pending_edge.is_none() {
                 let mut cycles = 0u32;
                 let mut level = 0u8;
-                if unsafe { bk_audio_pop_blep_edge(&mut cycles, &mut level) } == 0 {
+                if !pop_blep_edge(&mut cycles, &mut level) {
                     break;
                 }
                 self.pending_edge = Some((cycles, level != 0));
@@ -134,6 +134,14 @@ unsafe extern "C" {
     safe fn bk_timing_cycles() -> u32;
     safe fn bk_audio_stop();
     fn bk_audio_pop_blep_edge(cycles: *mut u32, level: *mut u8) -> u8;
+}
+
+/// Retrieve one timestamped speaker edge from the C audio queue.
+#[inline(always)]
+fn pop_blep_edge(cycles: &mut u32, level: &mut u8) -> bool {
+    // SAFETY: Both mutable references point to writable output values for
+    // the duration of this synchronous C call.
+    unsafe { bk_audio_pop_blep_edge(cycles, level) != 0 }
 }
 
 pub struct BkEmulatorAudio {

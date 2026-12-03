@@ -13,3 +13,121 @@
 )]
 
 include!(concat!(env!("OUT_DIR"), "/tusb_bindings.rs"));
+
+
+/// Run the TinyUSB device task from thread context.
+#[inline]
+pub fn device_task(timeout_ms: u32, in_isr: bool) {
+    // SAFETY: TinyUSB owns its internal device task state; this call does not
+    // retain pointers supplied by Rust.
+    unsafe { tud_task_ext(timeout_ms, in_isr); }
+}
+
+/// Run the TinyUSB host task from thread context.
+#[inline]
+pub fn host_task(timeout_ms: u32, in_isr: bool) {
+    // SAFETY: TinyUSB owns its internal host task state; this call does not
+    // retain pointers supplied by Rust.
+    unsafe { tuh_task_ext(timeout_ms, in_isr); }
+}
+
+/// Initialize a TinyUSB host root port using an owned configuration value.
+#[inline]
+pub fn host_root_port_init(
+    port: u8,
+    config: tusb_rhport_init_t,
+) -> bool {
+    // SAFETY: TinyUSB reads the configuration during this call and does not
+    // retain the pointer to this stack-local copy.
+    unsafe { tuh_rhport_init(port, &config) }
+}
+
+/// Initialize a TinyUSB device root port using an owned configuration value.
+#[inline]
+pub fn device_root_port_init(
+    port: u8,
+    config: tusb_rhport_init_t,
+) -> bool {
+    // SAFETY: TinyUSB reads the configuration during this call and does not
+    // retain the pointer to this stack-local copy.
+    unsafe { tusb_rhport_init(port, &config) }
+}
+
+/// Deinitialize a TinyUSB host root port.
+#[inline]
+pub fn host_deinit(port: u8) -> bool {
+    // SAFETY: TinyUSB manages the lifetime of its internal host state.
+    unsafe { tuh_deinit(port) }
+}
+
+
+/// Dispatch the TinyUSB host-controller interrupt.
+#[inline]
+pub fn host_interrupt_handler(port: u8, in_isr: bool) {
+    // SAFETY: The handler uses TinyUSB's global host-controller state and
+    // does not receive pointers from the caller.
+    unsafe { hcd_int_handler(port, in_isr) }
+}
+
+/// Dispatch the TinyUSB device-controller interrupt.
+#[inline]
+pub fn device_interrupt_handler(port: u8, in_isr: bool) {
+    // SAFETY: The handler uses TinyUSB's global device-controller state and
+    // does not receive pointers from the caller.
+    unsafe { tusb_int_handler(port, in_isr) }
+}
+
+/// Read bytes from a TinyUSB CDC interface into a caller-owned buffer.
+///
+/// TinyUSB copies the bytes into the supplied buffer during this call and
+/// does not retain the pointer.
+#[inline]
+pub(crate) fn cdc_read(interface: u8, buffer: &mut [u8]) -> usize {
+    let length = buffer.len().min(u32::MAX as usize) as u32;
+    // SAFETY: The mutable slice provides a valid, writable buffer for length
+    // bytes; TinyUSB uses it only for the duration of this call.
+    unsafe {
+        tud_cdc_n_read(interface, buffer.as_mut_ptr().cast(), length) as usize
+    }
+}
+
+/// Queue bytes for transmission on a TinyUSB CDC interface.
+///
+/// TinyUSB copies the supplied bytes into its TX FIFO before returning.
+#[inline]
+pub(crate) fn cdc_write(interface: u8, buffer: &[u8]) -> usize {
+    let length = buffer.len().min(u32::MAX as usize) as u32;
+    // SAFETY: The shared slice provides a valid readable buffer for length
+    // bytes; TinyUSB copies the data and does not retain the pointer.
+    unsafe {
+        tud_cdc_n_write(interface, buffer.as_ptr().cast(), length) as usize
+    }
+}
+
+/// Flush queued bytes on a TinyUSB CDC interface.
+#[inline]
+pub(crate) fn cdc_write_flush(interface: u8) -> u32 {
+    // SAFETY: This operation uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_write_flush(interface) }
+}
+
+/// Clear the TinyUSB CDC transmit FIFO.
+#[inline]
+pub(crate) fn cdc_write_clear(interface: u8) -> bool {
+    // SAFETY: This operation uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_write_clear(interface) }
+}
+
+/// Check whether a TinyUSB CDC interface is connected.
+#[inline]
+pub(crate) fn cdc_connected(interface: u8) -> bool {
+    // SAFETY: This query uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_connected(interface) }
+}
+
+/// Check whether a TinyUSB CDC interface can accept data.
+#[inline]
+pub(crate) fn cdc_ready(interface: u8) -> bool {
+    // SAFETY: This query uses TinyUSB's internal CDC state only.
+    unsafe { tud_cdc_n_ready(interface) }
+}

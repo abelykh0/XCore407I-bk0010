@@ -90,6 +90,18 @@ pub(crate) fn enable_emulator_input() {
     EMULATOR_INPUT_ENABLED.store(true, Ordering::Release);
 }
 static mut KEYBOARD_LED_REPORT: u8 = 0;
+
+/// Send the keyboard LED state using a static buffer retained until transfer completion.
+#[inline]
+fn send_keyboard_led_report(dev_addr: u8, instance: u8, leds: u8) -> bool {
+    // SAFETY: The report storage is static and remains valid for TinyUSB's
+    // asynchronous SET_REPORT transfer. This is the sole writer of the byte.
+    unsafe {
+        KEYBOARD_LED_REPORT = leds;
+        let report = core::ptr::addr_of_mut!(KEYBOARD_LED_REPORT);
+        tusb::tuh_hid_set_report(dev_addr, instance, 0, 2, report.cast(), 1)
+    }
+}
 const KEYBOARD_QUEUE_CAPACITY: u16 = 128;
 const KEYBOARD_QUEUE_MASK: u16 = KEYBOARD_QUEUE_CAPACITY - 1;
 static KEYBOARD_QUEUE: [AtomicU8; KEYBOARD_QUEUE_CAPACITY as usize] = [const { AtomicU8::new(0) }; KEYBOARD_QUEUE_CAPACITY as usize];
@@ -621,13 +633,7 @@ fn process_boot_keyboard_report(dev_addr: u8, instance: u8, report: &[u8], allow
         // HID LED output bits: Num=bit0, Caps=bit1, Scroll=bit2.
         // SET_REPORT is asynchronous; the one-byte buffer is static and
         // remains valid until TinyUSB completes the control transfer.
-        unsafe {
-            KEYBOARD_LED_REPORT = locks & 0x07;
-            let led_report = core::ptr::addr_of_mut!(KEYBOARD_LED_REPORT);
-            let _ = tusb::tuh_hid_set_report(
-                dev_addr, instance, 0, 2, led_report.cast(), 1,
-            );
-        }
+        let _ = send_keyboard_led_report(dev_addr, instance, locks & 0x07);
 
         /*
         let event: &[u8] = match locks & 0x07 {

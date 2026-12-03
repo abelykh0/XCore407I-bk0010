@@ -5,7 +5,6 @@ use super::listing::list_files;
 use super::output::{write_decimal, write_hex_u32, write_status};
 use super::*;
 use crate::{nand_fs::ActiveStorage, tusb};
-use core::ffi::c_void;
 use littlefs2::{fs::Filesystem, path::Path};
 
 #[cfg(feature = "list-profile")]
@@ -168,7 +167,7 @@ pub fn service(
 ) -> FormatRequest {
     let mut format_requested = FormatRequest::None;
     unsafe {
-        let connected = tusb::tud_cdc_n_connected(0);
+        let connected = tusb::cdc_connected(0);
         service_connection();
         if !connected {
             LINE_LEN = 0;
@@ -196,12 +195,12 @@ pub fn service(
         // foreground console path, once CDC is connected and its data endpoints
         // are ready. The ZMODEM state retains the record until the whole line
         // has been accepted into the CDC TX FIFO.
-        if tusb::tud_cdc_n_ready(0) {
+        if tusb::cdc_ready(0) {
             let _ = zmodem.report_receive_complete();
         }
 
         let mut byte = 0u8;
-        while tusb::tud_cdc_n_read(0, (&mut byte as *mut u8).cast::<c_void>(), 1) != 0 {
+        while tusb::cdc_read(0, core::slice::from_mut(&mut byte)) != 0 {
             // ZMODEM senders initiate a session with a ZRQINIT hex header:
             // "**" + ZDLE + "B00". Hold this short prefix out of the console
             // parser until it either matches or proves to be ordinary text.

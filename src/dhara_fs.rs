@@ -48,26 +48,95 @@ unsafe extern "C" {
     fn xcore_dhara_map_sync_diagnostic(stage: *mut u32, page: *mut u32, error: *mut u32, steps: *mut u32);
 }
 
+#[inline]
+fn dhara_map_init() {
+    // SAFETY: The C adapter owns the map, NAND descriptor, and page buffer.
+    unsafe { xcore_dhara_map_init() }
+}
+
+#[inline]
+fn dhara_map_resume(error: &mut i32) -> c_int {
+    // SAFETY: The output reference is valid for the duration of the call.
+    unsafe { xcore_dhara_map_resume(error) }
+}
+
+#[inline]
+fn dhara_map_provision(
+    sector: u32,
+    data: &[u8; PAGE_SIZE],
+    error: &mut i32,
+    phase: &mut i32,
+) -> c_int {
+    // SAFETY: The array provides one complete page, and both output references
+    // remain valid for the duration of the synchronous C call.
+    unsafe { xcore_dhara_map_provision(sector, data.as_ptr(), error, phase) }
+}
+
+#[inline]
+fn dhara_map_capacity() -> u32 {
+    // SAFETY: The C adapter reads only its private map state.
+    unsafe { xcore_dhara_map_capacity() }
+}
+
+#[inline]
+fn dhara_map_size() -> u32 {
+    // SAFETY: The C adapter reads only its private map state.
+    unsafe { xcore_dhara_map_size() }
+}
+
+#[inline]
+fn dhara_map_read(sector: u32, data: &mut [u8; PAGE_SIZE], error: &mut i32) -> c_int {
+    // SAFETY: The array provides a complete writable page, and the error
+    // reference remains valid for the duration of the synchronous C call.
+    unsafe { xcore_dhara_map_read(sector, data.as_mut_ptr(), error) }
+}
+
+#[inline]
+fn dhara_map_write(sector: u32, data: &[u8; PAGE_SIZE], error: &mut i32) -> c_int {
+    // SAFETY: The array provides a complete readable page, and the error
+    // reference remains valid for the duration of the synchronous C call.
+    unsafe { xcore_dhara_map_write(sector, data.as_ptr(), error) }
+}
+
+#[inline]
+fn dhara_map_trim(sector: u32, error: &mut i32) -> c_int {
+    // SAFETY: The output reference is valid for the duration of the call.
+    unsafe { xcore_dhara_map_trim(sector, error) }
+}
+
+#[inline]
+fn dhara_map_sync(error: &mut i32) -> c_int {
+    // SAFETY: The output reference is valid for the duration of the call.
+    unsafe { xcore_dhara_map_sync(error) }
+}
+
+#[inline]
+fn dhara_map_sync_diagnostic(
+    stage: &mut u32,
+    page: &mut u32,
+    error: &mut u32,
+    steps: &mut u32,
+) {
+    // SAFETY: All four output references point to live local variables.
+    unsafe { xcore_dhara_map_sync_diagnostic(stage, page, error, steps) }
+}
+
 pub(crate) fn map_sync_diagnostic() -> (u32, u32, u32, u32) {
     let mut stage = 0;
     let mut page = u32::MAX;
     let mut error = 0;
     let mut steps = 0;
-    unsafe {
-        xcore_dhara_map_sync_diagnostic(&mut stage, &mut page, &mut error, &mut steps);
-    }
+    dhara_map_sync_diagnostic(&mut stage, &mut page, &mut error, &mut steps);
     (stage, page, error, steps)
 }
 
 pub(crate) fn map_usage() -> (u32, u32, u32, u32) {
-    unsafe {
-        (
-            xcore_dhara_map_size(),
-            xcore_dhara_map_capacity(),
-            NAND_ERASE_COUNT.load(Ordering::Relaxed),
-            NAND_PROGRAM_COUNT.load(Ordering::Relaxed),
-        )
-    }
+    (
+        dhara_map_size(),
+        dhara_map_capacity(),
+        NAND_ERASE_COUNT.load(Ordering::Relaxed),
+        NAND_PROGRAM_COUNT.load(Ordering::Relaxed),
+    )
 }
 
 pub(crate) struct ReclaimStats {
@@ -114,7 +183,7 @@ pub(crate) fn reclaim_unused_blocks(
 
         let first_sector = block * SECTORS_PER_LITTLEFS_BLOCK;
         for sector in first_sector..(first_sector + SECTORS_PER_LITTLEFS_BLOCK) {
-            let result = unsafe { xcore_dhara_map_trim(sector as u32, &mut error) };
+            let result = dhara_map_trim(sector as u32, &mut error);
             if result != 0 {
                 return Err((2, if error != 0 { error } else { result }));
             }
@@ -141,7 +210,7 @@ pub(crate) fn reclaim_unused_blocks(
     // Give the USB/UVC foreground one final pass before the potentially
     // expensive journal synchronization.
     service();
-    let sync_result = unsafe { xcore_dhara_map_sync(&mut error) };
+    let sync_result = dhara_map_sync(&mut error);
     if sync_result != 0 {
         return Err((3, if error != 0 { error } else { sync_result }));
     }
@@ -558,20 +627,18 @@ impl DharaStorage {
 
         // Start a fresh map only after all usable physical blocks have been
         // erased. The first durable mapping is the private volume signature.
-        unsafe { xcore_dhara_map_init(); }
+        dhara_map_init();
         let marker = unsafe { &mut *core::ptr::addr_of_mut!(VOLUME_MARKER_BUFFER) };
         marker.fill(0xFF);
         marker[..VOLUME_MARKER.len()].copy_from_slice(VOLUME_MARKER);
         let mut error = 0i32;
         let mut provision_phase = 0i32;
-        let provision_result = unsafe {
-            xcore_dhara_map_provision(
-                VOLUME_MARKER_SECTOR,
-                marker.as_ptr(),
-                &mut error,
-                &mut provision_phase,
-            )
-        };
+        let provision_result = dhara_map_provision(
+            VOLUME_MARKER_SECTOR,
+            marker,
+            &mut error,
+            &mut provision_phase,
+        );
         if provision_result != 0 {
             FORMAT_FAILURE_STAGE.store(2, Ordering::Release);
             FORMAT_FAILURE_DETAIL.store(error as u32, Ordering::Release);
@@ -625,12 +692,12 @@ impl DharaStorage {
             return Err(crate::nand_fs::InitError::WrongDevice);
         }
 
-        unsafe { xcore_dhara_map_init(); }
+        dhara_map_init();
         let mut dhara_error = 0i32;
-        let mut resumed = unsafe { xcore_dhara_map_resume(&mut dhara_error) } == 0;
+        let mut resumed = dhara_map_resume(&mut dhara_error) == 0;
         let mut bad_blocks = 0u16;
 
-        let capacity = unsafe { xcore_dhara_map_capacity() } as usize;
+        let capacity = dhara_map_capacity() as usize;
         if capacity <= VOLUME_MARKER_SECTOR as usize {
             return Err(crate::nand_fs::InitError::DharaCapacity);
         }
@@ -642,13 +709,8 @@ impl DharaStorage {
             let marker = unsafe { &mut *core::ptr::addr_of_mut!(VOLUME_MARKER_BUFFER) };
             marker.fill(0xFF);
             let mut error = 0i32;
-            resumed = unsafe {
-                xcore_dhara_map_read(
-                    VOLUME_MARKER_SECTOR,
-                    marker.as_mut_ptr(),
-                    &mut error,
-                )
-            } == 0 && &marker[..VOLUME_MARKER.len()] == VOLUME_MARKER;
+            resumed = dhara_map_read(VOLUME_MARKER_SECTOR, marker, &mut error) == 0
+                && &marker[..VOLUME_MARKER.len()] == VOLUME_MARKER;
         }
 
         if !resumed {
@@ -665,7 +727,7 @@ impl DharaStorage {
             }
         }
 
-        let capacity = unsafe { xcore_dhara_map_capacity() } as usize;
+        let capacity = dhara_map_capacity() as usize;
         if capacity <= VOLUME_MARKER_SECTOR as usize
             || capacity < LITTLEFS_BLOCK_COUNT * SECTORS_PER_LITTLEFS_BLOCK
         {
@@ -721,7 +783,8 @@ impl Storage for DharaStorage {
             } else {
                 None
             };
-            let result = unsafe { xcore_dhara_map_read(sector, page.as_mut_ptr(), &mut error) };
+            let page: &mut [u8; PAGE_SIZE] = page.try_into().map_err(|_| LfsError::IO)?;
+            let result = dhara_map_read(sector, page, &mut error);
             #[cfg(feature = "list-profile")]
             if let Some(started) = read_started {
                 crate::usb_device::cdc::console::list_diag::record_dhara_read(
@@ -755,7 +818,8 @@ impl Storage for DharaStorage {
             let mut error = 0i32;
             #[cfg(feature = "list-profile")]
             let write_started = crate::usb_device::cdc::console::write_diag::cycle_count();
-            let result = unsafe { xcore_dhara_map_write(sector, page.as_ptr(), &mut error) };
+            let page: &[u8; PAGE_SIZE] = page.try_into().map_err(|_| LfsError::IO)?;
+            let result = dhara_map_write(sector, page, &mut error);
             #[cfg(feature = "list-profile")]
             crate::usb_device::cdc::console::write_diag::record_dhara_write(
                 crate::usb_device::cdc::console::write_diag::cycle_count().wrapping_sub(write_started), 1,
@@ -784,7 +848,7 @@ impl Storage for DharaStorage {
         let sector_count = len / PAGE_SIZE;
         for sector in first_sector..(first_sector + sector_count) {
             let mut error = 0i32;
-            let result = unsafe { xcore_dhara_map_trim(sector as u32, &mut error) };
+            let result = dhara_map_trim(sector as u32, &mut error);
             if result != 0 {
                 record_storage_io_error(4, sector as u32, if error != 0 { error } else { result });
                 return Err(LfsError::IO);
@@ -795,7 +859,7 @@ impl Storage for DharaStorage {
 
     fn sync(&mut self) -> LfsResult<()> {
         let mut error = 0i32;
-        let result = unsafe { xcore_dhara_map_sync(&mut error) };
+        let result = dhara_map_sync(&mut error);
         if result != 0 {
             record_storage_io_error(3, 0, if error != 0 { error } else { result });
             return Err(LfsError::IO);

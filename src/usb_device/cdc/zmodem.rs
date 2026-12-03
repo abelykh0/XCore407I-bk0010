@@ -3,7 +3,7 @@
 //! The protocol engine is the no_std, heapless state machine from zmodem2.
 //! Incoming file data is appended to LittleFS in bounded chunks.
 
-use core::{ffi::c_void, mem::MaybeUninit, ptr::NonNull};
+use core::{mem::MaybeUninit, ptr::NonNull};
 
 use littlefs2::{
     fs::Filesystem,
@@ -170,13 +170,7 @@ impl State {
         }
 
         let mut discarded = [0u8; WIRE_CAPACITY];
-        let count = unsafe {
-            tusb::tud_cdc_n_read(
-                0,
-                discarded.as_mut_ptr().cast::<c_void>(),
-                discarded.len() as u32,
-            )
-        } as usize;
+        let count = tusb::cdc_read(0, &mut discarded);
         if count != 0 {
             self.discard_input_until_ms = now_ms.wrapping_add(1_000);
             return true;
@@ -644,9 +638,7 @@ fn abort_sender(sender: &mut Sender) {
     // Sender::abort() drops protocol bytes that have not reached the
     // transport. Clear TinyUSB's separate CDC FIFO too, so buffered file
     // data is not transmitted after the peer has abandoned ZMODEM.
-    unsafe {
-        let _ = tusb::tud_cdc_n_write_clear(0);
-    }
+    let _ = tusb::cdc_write_clear(0);
     sender.abort();
 }
 
@@ -678,13 +670,11 @@ fn service_sender(
         match sender.poll() {
             Action::WriteWire(bytes) => {
                 let len = bytes.len();
-                let count = unsafe {
-                    tusb::tud_cdc_n_write(0, bytes.as_ptr().cast::<c_void>(), len as u32)
-                } as usize;
+                let count = tusb::cdc_write(0, bytes);
                 if count == 0 {
                     break;
                 }
-                unsafe { let _ = tusb::tud_cdc_n_write_flush(0); }
+                let _ = tusb::cdc_write_flush(0);
                 sender.wire_written(count);
                 state.send_last_activity_ms = now_ms;
                 if count < len {
@@ -752,9 +742,7 @@ fn service_sender(
                 // A peer abort does not queue a cancel sequence. Drop stale
                 // queued file bytes before resuming interactive console output.
                 if !state.send_abort_local {
-                    unsafe {
-                        let _ = tusb::tud_cdc_n_write_clear(0);
-                    }
+                    let _ = tusb::cdc_write_clear(0);
                 }
                 state.send_abort_local = false;
                 super::console::write_status(b"\r\nZMODEM send aborted or failed.\r\n> ");
@@ -775,13 +763,7 @@ fn service_sender(
                 }
 
                 if state.send_wire_pos == state.send_wire_len {
-                    state.send_wire_len = unsafe {
-                        tusb::tud_cdc_n_read(
-                            0,
-                            state.send_wire.as_mut_ptr().cast::<c_void>(),
-                            WIRE_CAPACITY as u32,
-                        )
-                    } as usize;
+                    state.send_wire_len = tusb::cdc_read(0, &mut state.send_wire);
                     state.send_wire_pos = 0;
                     if state.send_wire_len != 0 {
                         state.send_last_activity_ms = now_ms;
@@ -800,13 +782,7 @@ fn service_sender(
                             state.send_wire.copy_within(state.send_wire_pos..state.send_wire_len, 0);
                             state.send_wire_pos = 0;
                             state.send_wire_len = remaining;
-                            let count = unsafe {
-                                tusb::tud_cdc_n_read(
-                                    0,
-                                    state.send_wire[state.send_wire_len..].as_mut_ptr().cast::<c_void>(),
-                                    (WIRE_CAPACITY - state.send_wire_len) as u32,
-                                )
-                            } as usize;
+                            let count = tusb::cdc_read(0, &mut state.send_wire[state.send_wire_len..]);
                             state.send_wire_len += count;
                             if count == 0 {
                                 break;
@@ -922,17 +898,11 @@ pub fn service(
             Action::WriteWire(bytes) => {
                 state.response_queued = true;
                 let bytes_len = bytes.len();
-                let count = unsafe {
-                    tusb::tud_cdc_n_write(
-                        0,
-                        bytes.as_ptr().cast::<c_void>(),
-                        bytes.len() as u32,
-                    )
-                } as usize;
+                let count = tusb::cdc_write(0, bytes);
                 if count == 0 {
                     break;
                 }
-                unsafe { let _ = tusb::tud_cdc_n_write_flush(0); }
+                let _ = tusb::cdc_write_flush(0);
                 state.response_sent = true;
                 receiver.wire_written(count);
                 state.last_activity_ms = now_ms;
@@ -1122,13 +1092,7 @@ pub fn service(
             }
             Action::Idle => {
                 if state.wire_pos == state.wire_len {
-                    state.wire_len = unsafe {
-                        tusb::tud_cdc_n_read(
-                            0,
-                            state.wire.as_mut_ptr().cast::<c_void>(),
-                            WIRE_CAPACITY as u32,
-                        )
-                    } as usize;
+                    state.wire_len = tusb::cdc_read(0, &mut state.wire);
                     state.wire_received_bytes = state.wire_received_bytes.wrapping_add(state.wire_len as u32);
                     state.wire_pos = 0;
                     if state.wire_len != 0 {
@@ -1168,13 +1132,7 @@ pub fn service(
                             );
                             state.wire_pos = 0;
                             state.wire_len = remaining;
-                            let count = unsafe {
-                                tusb::tud_cdc_n_read(
-                                    0,
-                                    state.wire[state.wire_len..].as_mut_ptr().cast::<c_void>(),
-                                    (WIRE_CAPACITY - state.wire_len) as u32,
-                                )
-                            } as usize;
+                            let count = tusb::cdc_read(0, &mut state.wire[state.wire_len..]);
                             state.wire_received_bytes = state.wire_received_bytes.wrapping_add(count as u32);
                             if count == 0 {
                                 break;
@@ -1238,13 +1196,7 @@ pub fn service(
         state.wire_len = 0;
         state.wire_pos = 0;
         loop {
-            let count = unsafe {
-                tusb::tud_cdc_n_read(
-                    0,
-                    state.wire.as_mut_ptr().cast::<c_void>(),
-                    WIRE_CAPACITY as u32,
-                )
-            } as usize;
+            let count = tusb::cdc_read(0, &mut state.wire);
             if count == 0 {
                 break;
             }
