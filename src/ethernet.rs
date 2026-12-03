@@ -6,8 +6,10 @@ use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicU32, AtomicU8, Ordering};
 use smoltcp::time::Instant;
 
+mod dma;
 mod http;
 mod mac;
+mod phy;
 pub use http::{
     HttpDownloadState, HttpUploadState, http_poll_diagnostics, http_upload_diagnostics,
 };

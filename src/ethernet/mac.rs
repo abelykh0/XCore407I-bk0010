@@ -4,82 +4,19 @@
 //! configures the MAC from the negotiated DP83848 link parameters.
 
 use core::marker::PhantomData;
-use core::ptr::{addr_of_mut, read_volatile, write_volatile};
+use core::ptr::{read_volatile, write_volatile};
 use core::sync::atomic::{AtomicBool, Ordering};
 use stm32f4xx_hal::pac;
 use smoltcp::phy::{ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken};
 use smoltcp::time::Instant;
+use super::phy::{self, Mdio};
+pub use super::phy::PhyStatus;
 
 const MII_CR_DIV_102: u32 = 0b100 << 2;
-
-const DP83848_PHYSTS_LINK: u16 = 1 << 0;
-const DP83848_PHYSTS_SPEED_10_MBPS: u16 = 1 << 1;
-const DP83848_PHYSTS_FULL_DUPLEX: u16 = 1 << 2;
-const DP83848_PHYSTS_AUTONEG_COMPLETE: u16 = 1 << 4;
-const PHY_BMSR_AUTONEG_COMPLETE: u16 = 1 << 5;
 const MDIO_TIMEOUT: u32 = 1_000_000;
-const PHY_NEGOTIATION_POLLS: u32 = 5_000;
-const PHY_NEGOTIATION_DELAY: u32 = 50_000;
-
-const RX_COUNT: usize = 2;
-const FRAME_CAPACITY: usize = 1536;
-const DESC_OWN: u32 = 1 << 31;
-const RX_DESC_FS: u32 = 1 << 9;
-const RX_DESC_LS: u32 = 1 << 8;
-const RX_DESC_ES: u32 = 1 << 15;
-const RX_DESC_FL_SHIFT: u32 = 16;
-const RX_DESC_RCH: u32 = 1 << 14;
-const TX_DESC_TCH: u32 = 1 << 20;
-const TX_DESC_FS: u32 = 1 << 28;
-const TX_DESC_LS: u32 = 1 << 29;
-const TX_DESC_IC: u32 = 1 << 30;
 
 pub(super) const MAC_ADDRESS: [u8; 6] = [0x02, 0x12, 0x09, 0x40, 0x70, 0x01];
 
-const MII_REG_BMSR: u8 = 0x01;
-const MII_REG_PHY_ID1: u8 = 0x02;
-const MII_REG_PHY_ID2: u8 = 0x03;
-const DP83848_REG_PHYSTS: u8 = 0x10;
-
-const DP83848_ID1: u16 = 0x2000;
-const DP83848_ID2_MASK: u16 = 0xfff0;
-const DP83848_ID2: u16 = 0x5c90;
-
-#[repr(C, align(8))]
-struct DmaDescriptor {
-    words: [u32; 4],
-}
-
-#[repr(C, align(4))]
-struct FrameBuffer([u8; FRAME_CAPACITY]);
-
-// DMA descriptors and packet buffers occupy DMA-accessible DEMO_CANVAS.
-// HTTP/TCP byte buffers follow them in main SRAM; only socket metadata lives
-// in CCM, which the Ethernet DMA cannot access.
-#[repr(C, align(8))]
-struct EthernetDmaStorage {
-    rx_descriptors: [DmaDescriptor; RX_COUNT],
-    rx_buffers: [FrameBuffer; RX_COUNT],
-    tx_descriptor: DmaDescriptor,
-    tx_buffer: FrameBuffer,
-}
-
-const _: () = assert!(core::mem::size_of::<EthernetDmaStorage>() <= crate::memory::CDC_ETHERNET_DMA_STORAGE_BYTES);
-
-fn dma_storage_ptr() -> *mut EthernetDmaStorage {
-    crate::memory::ethernet_dma_storage_ptr().cast()
-}
-
-#[derive(Clone, Copy)]
-pub struct PhyStatus {
-    pub found: bool,
-    pub address: u8,
-    pub id1: u16,
-    pub id2: u16,
-    pub bmsr: u16,
-    pub physts: u16,
-    pub mdio_timeout: bool,
-}
 
 static MAC_DMA_READY: AtomicBool = AtomicBool::new(false);
 
@@ -116,8 +53,10 @@ pub fn initialize() -> bool {
         (*pac::RCC::PTR).ahb1rstr().modify(|_, w| w.ethmacrst().clear_bit());
         let _ = read_volatile((*pac::RCC::PTR).ahb1rstr().as_ptr());
 
-        (*pac::ETHERNET_MAC::PTR).macmiiar().write(|w| w.bits(MII_CR_DIV_102));
-        let phy = probe_dp83848();
+        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| {
+            w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit()
+        });
+        let phy = phy::probe(&mut Stm32Mdio);
         if !phy.found || phy.mdio_timeout {
             return false;
         }
@@ -125,32 +64,10 @@ pub fn initialize() -> bool {
         // Wait a bounded interval so a late link negotiation cannot leave MACCR
         // configured differently from the PHY. A disconnected cable must not
         // prevent the Ethernet stack from starting.
-        let phy = wait_for_phy_negotiation(phy);
+        let phy = phy::wait_for_negotiation(&mut Stm32Mdio, phy);
 
-        // Software-owned, chained descriptor rings. Enhanced descriptors are
-        // disabled; each descriptor is the four-word basic format from RM0090.
-        let dma = dma_storage_ptr();
-        let rx_desc = addr_of_mut!((*dma).rx_descriptors).cast::<DmaDescriptor>();
-        let rx_buf = addr_of_mut!((*dma).rx_buffers).cast::<FrameBuffer>();
-        for i in 0..RX_COUNT {
-            let desc = rx_desc.add(i);
-            let next = rx_desc.add((i + 1) % RX_COUNT);
-            let buffer = rx_buf.add(i);
-            write_volatile(addr_of_mut!((*desc).words[1]), RX_DESC_RCH | FRAME_CAPACITY as u32);
-            write_volatile(addr_of_mut!((*desc).words[2]), (*buffer).0.as_mut_ptr() as u32);
-            write_volatile(addr_of_mut!((*desc).words[3]), next as u32);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-        }
-
-        let tx_desc = addr_of_mut!((*dma).tx_descriptor);
-        let tx_buf = addr_of_mut!((*dma).tx_buffer);
-        // In the STM32F4 basic descriptor format, TCH is TDES0 bit 20.
-        // TDES1 holds only the buffer byte counts.
-        write_volatile(addr_of_mut!((*tx_desc).words[0]), TX_DESC_TCH);
-        write_volatile(addr_of_mut!((*tx_desc).words[1]), 0);
-        write_volatile(addr_of_mut!((*tx_desc).words[2]), (*tx_buf).0.as_mut_ptr() as u32);
-        write_volatile(addr_of_mut!((*tx_desc).words[3]), tx_desc as u32);
+        // Initialize the fixed DMA descriptor rings and packet buffers.
+        let (rx_desc, tx_desc) = super::dma::initialize_descriptors();
 
         // DMA software reset, then conservative fixed-burst configuration.
         (*pac::ETHERNET_DMA::PTR).dmabmr().write(|w| w.bits(1));
@@ -187,8 +104,8 @@ pub fn initialize() -> bool {
                 .rsf().set_bit()
                 .dtcefd().set_bit()
         });
-        write_volatile((*pac::ETHERNET_DMA::PTR).dmardlar().as_ptr(), rx_desc as u32);
-        write_volatile((*pac::ETHERNET_DMA::PTR).dmatdlar().as_ptr(), tx_desc as u32);
+        write_volatile((*pac::ETHERNET_DMA::PTR).dmardlar().as_ptr(), rx_desc);
+        write_volatile((*pac::ETHERNET_DMA::PTR).dmatdlar().as_ptr(), tx_desc);
         (*pac::ETHERNET_DMA::PTR).dmaier().write(|w| {
             w.tie().clear_bit()
                 .tpsie().clear_bit()
@@ -227,7 +144,7 @@ pub fn initialize() -> bool {
         // Match the PHY only after link and autonegotiation are both valid.
         // If there is no negotiated link, use the conservative 10 Mb/s half-
         // duplex mode until a later link-state update is implemented.
-        let negotiated = phy.physts & (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK) == (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK);
+        let negotiated = phy.status_valid_for_mac();
 
         // Match the STM32F4 HAL register synchronization sequence. The MAC
         // configuration crosses into the TX_CLK/RX_CLK clock domain; ST waits
@@ -239,10 +156,10 @@ pub fn initialize() -> bool {
                 .apcs().set_bit()
                 .rd().clear_bit()
                 .ipco().clear_bit()
-                .dm().bit(negotiated && phy.physts & DP83848_PHYSTS_FULL_DUPLEX != 0)
+                .dm().bit(negotiated && phy.is_full_duplex())
                 .lm().clear_bit()
                 .rod().clear_bit()
-                .fes().bit(negotiated && phy.physts & DP83848_PHYSTS_SPEED_10_MBPS == 0)
+                .fes().bit(negotiated && phy.is_100_mbps())
                 .csd().clear_bit()
                 .jd().clear_bit()
                 .wd().clear_bit()
@@ -360,73 +277,19 @@ pub fn is_initialized() -> bool {
     MAC_DMA_READY.load(Ordering::Acquire)
 }
 
-/// Result of a bounded MDIO scan for the board's DP83848 PHY.
+/// Probe the DP83848 using the already-enabled STM32 MAC MDIO controller.
+///
+/// Call after Ethernet MAC clocks and the MDIO clock divider have been configured.
 pub fn probe_dp83848() -> PhyStatus {
-    unsafe {
-        (*pac::RCC::PTR).apb2enr().modify(|_, w| w.syscfgen().set_bit());
-        (*pac::RCC::PTR).ahb1enr().modify(|_, w| w.ethmacen().set_bit());
-        let _ = (*pac::RCC::PTR).ahb1enr().read();
-        (*pac::ETHERNET_MAC::PTR).macmiiar().modify(|_, w| w.cr().variant(pac::ethernet_mac::macmiiar::CR::Cr150_168).mb().clear_bit());
-
-        for address in 0u8..32 {
-            let id1 = match mdio_read(address, MII_REG_PHY_ID1) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            if id1 != DP83848_ID1 { continue; }
-            let id2 = match mdio_read(address, MII_REG_PHY_ID2) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            if id2 & DP83848_ID2_MASK != DP83848_ID2 { continue; }
-            let _ = match mdio_read(address, MII_REG_BMSR) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            let bmsr = match mdio_read(address, MII_REG_BMSR) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            let physts = match mdio_read(address, DP83848_REG_PHYSTS) {
-                Some(value) => value,
-                None => return empty_status(true),
-            };
-            return PhyStatus { found: true, address, id1, id2, bmsr, physts, mdio_timeout: false };
-        }
-    }
-    empty_status(false)
+    phy::probe(&mut Stm32Mdio)
 }
 
-fn empty_status(mdio_timeout: bool) -> PhyStatus {
-    PhyStatus { found: false, address: 0xff, id1: 0, id2: 0, bmsr: 0, physts: 0, mdio_timeout }
-}
+struct Stm32Mdio;
 
-/// Wait for DP83848 link and autonegotiation completion without blocking startup
-/// indefinitely. Returns the most recent PHY status even if the wait expires.
-fn wait_for_phy_negotiation(mut phy: PhyStatus) -> PhyStatus {
-    for _ in 0..PHY_NEGOTIATION_POLLS {
-        // BMSR link and autoneg-complete bits are latch-low; read twice.
-        let _ = mdio_read(phy.address, MII_REG_BMSR);
-        if let Some(bmsr) = mdio_read(phy.address, MII_REG_BMSR) {
-            phy.bmsr = bmsr;
-        } else {
-            break;
-        }
-        if let Some(physts) = mdio_read(phy.address, DP83848_REG_PHYSTS) {
-            phy.physts = physts;
-        } else {
-            break;
-        }
-        if phy.bmsr & PHY_BMSR_AUTONEG_COMPLETE != 0
-            && phy.physts & (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK) == (DP83848_PHYSTS_AUTONEG_COMPLETE | DP83848_PHYSTS_LINK)
-        {
-            break;
-        }
-        for _ in 0..PHY_NEGOTIATION_DELAY {
-            core::hint::spin_loop();
-        }
+impl Mdio for Stm32Mdio {
+    fn read(&mut self, phy_address: u8, register: u8) -> Option<u16> {
+        mdio_read(phy_address, register)
     }
-    phy
 }
 
 fn mdio_read(phy_address: u8, register: u8) -> Option<u16> {
@@ -460,25 +323,16 @@ impl EthernetDevice {
     pub const fn new() -> Self { Self { rx_index: 0 } }
 
     fn rx_ready(&mut self) -> Option<(usize, usize)> {
-        unsafe {
-            let desc = addr_of_mut!((*dma_storage_ptr()).rx_descriptors).cast::<DmaDescriptor>().add(self.rx_index);
-            let status = read_volatile(addr_of_mut!((*desc).words[0]));
-            if status & DESC_OWN != 0 { return None; }
-            let length = ((status >> RX_DESC_FL_SHIFT) & 0x3fff) as usize;
-            if status & RX_DESC_ES != 0 || status & (RX_DESC_FS | RX_DESC_LS) != (RX_DESC_FS | RX_DESC_LS)
-                || length < 14 || length > FRAME_CAPACITY
-            {
-                write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-                self.rx_index = (self.rx_index + 1) % RX_COUNT;
-                write_volatile((*pac::ETHERNET_DMA::PTR).dmarpdr().as_ptr(), 0);
-                return None;
-            }
-            Some((self.rx_index, length))
+        let ready = super::dma::rx_ready(self.rx_index)?;
+        if ready.is_none() {
+            self.rx_index = (self.rx_index + 1) % super::dma::RX_COUNT;
+            return None;
         }
+        ready.map(|length| (self.rx_index, length))
     }
 
     fn tx_ready() -> bool {
-        unsafe { read_volatile(addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[0])) & DESC_OWN == 0 }
+        super::dma::tx_ready()
     }
 }
 
@@ -493,7 +347,7 @@ impl Device for EthernetDevice {
     fn receive(&mut self, _timestamp: Instant) -> Option<(Self::RxToken<'_>, Self::TxToken<'_>)> {
         if !is_initialized() || !Self::tx_ready() { return None; }
         let (index, length) = self.rx_ready()?;
-        self.rx_index = (index + 1) % RX_COUNT;
+        self.rx_index = (index + 1) % super::dma::RX_COUNT;
         Some((
             EthernetRxToken { index, length, _borrow: PhantomData },
             EthernetTxToken { _borrow: PhantomData },
@@ -526,17 +380,7 @@ pub struct EthernetRxToken<'a> {
 
 impl RxToken for EthernetRxToken<'_> {
     fn consume<R, F>(self, f: F) -> R where F: FnOnce(&[u8]) -> R {
-        unsafe {
-            let buffer = addr_of_mut!((*dma_storage_ptr()).rx_buffers).cast::<FrameBuffer>().add(self.index);
-            let bytes = core::slice::from_raw_parts((*buffer).0.as_ptr(), self.length);
-            let result = f(bytes);
-            let desc = addr_of_mut!((*dma_storage_ptr()).rx_descriptors).cast::<DmaDescriptor>().add(self.index);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            write_volatile(addr_of_mut!((*desc).words[0]), DESC_OWN);
-            cortex_m::asm::dsb();
-            write_volatile((*pac::ETHERNET_DMA::PTR).dmarpdr().as_ptr(), 0);
-            result
-        }
+        super::dma::consume_rx(self.index, self.length, f)
     }
 }
 
@@ -546,25 +390,7 @@ pub struct EthernetTxToken<'a> {
 
 impl TxToken for EthernetTxToken<'_> {
     fn consume<R, F>(self, length: usize, f: F) -> R where F: FnOnce(&mut [u8]) -> R {
-        assert!(length <= FRAME_CAPACITY);
-        unsafe {
-            let buffer = addr_of_mut!((*dma_storage_ptr()).tx_buffer);
-            let bytes = core::slice::from_raw_parts_mut((*buffer).0.as_mut_ptr(), length);
-            let result = f(bytes);
-            // TDES1 holds the buffer byte count; TCH is in TDES0 on STM32F4.
-            write_volatile(addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[1]), length as u32);
-            core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::Release);
-            cortex_m::asm::dsb();
-            // Give the chained descriptor to DMA only after its buffer is ready.
-            write_volatile(
-                addr_of_mut!((*dma_storage_ptr()).tx_descriptor.words[0]),
-                DESC_OWN | TX_DESC_TCH | TX_DESC_FS | TX_DESC_LS | TX_DESC_IC,
-            );
-            // The STM32F4 HAL writes the next free TX descriptor address
-            // to DMATPDR when issuing transmit poll demand.
-            write_volatile((*pac::ETHERNET_DMA::PTR).dmatpdr().as_ptr(), addr_of_mut!((*dma_storage_ptr()).tx_descriptor) as u32);
-            result
-        }
+        super::dma::consume_tx(length, f)
     }
 }
 
