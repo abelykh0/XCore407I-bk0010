@@ -68,9 +68,9 @@ const fn push_uvc_descriptors<const N: usize>(
         8, 0x0b, 0, 2, 0x0e, 0x03, 0, 4,
     ]);
 
-    // VideoControl interface 0 (no endpoints).
+    // VideoControl interface 0 (no endpoints), with its own interface string.
     push_bytes(descriptor, offset, &[
-        9, 0x04, 0, 0, 0, 0x0e, 0x01, 0, 0,
+        9, 0x04, 0, 0, 0, 0x0e, 0x01, 0, 5,
     ]);
 
     // Class-specific VC header: UVC 1.1, 48 MHz clock, one streaming interface.
@@ -86,7 +86,7 @@ const fn push_uvc_descriptors<const N: usize>(
 
     // VideoStreaming interface 1, alternate setting 0 (zero-bandwidth).
     push_bytes(descriptor, offset, &[
-        9, 0x04, 1, 0, 0, 0x0e, 0x02, 0, 4,
+        9, 0x04, 1, 0, 0, 0x0e, 0x02, 0, 6,
     ]);
 
     // VS input header: one format, endpoint address, terminal link.
@@ -121,7 +121,7 @@ const fn push_uvc_descriptors<const N: usize>(
         MAX_PACKET_SIZE | (((ISO_PACKETS_PER_MICROFRAME - 1) as u16) << 11);
     push_bytes(descriptor, offset, &[
         6, 0x24, 0x0d, 1, 1, 4,
-        9, 0x04, 1, 1, 1, 0x0e, 0x02, 0, 4,
+        9, 0x04, 1, 1, 1, 0x0e, 0x02, 0, 6,
         7, 0x05, ENDPOINT_IN, 0x05,
     ]);
     push_u16(descriptor, offset, encoded_max_packet);
@@ -150,12 +150,12 @@ const fn build_cdc_configuration_descriptor(
     // CDC ACM Interface Association Descriptor (IAD).
     // Groups control interface 2 with data interface 3.
     push_bytes(&mut descriptor, &mut offset, &[
-        8, 0x0b, 2, 2, 0x02, 0x02, 0x01, 0,
+        8, 0x0b, 2, 2, 0x02, 0x02, 0x01, 7,
     ]);
 
     // CDC ACM control interface 2: one interrupt notification endpoint.
     push_bytes(&mut descriptor, &mut offset, &[
-        9, 0x04, 2, 0, 1, 0x02, 0x02, 0x01, 0,
+        9, 0x04, 2, 0, 1, 0x02, 0x02, 0x01, 8,
     ]);
 
     // CDC Header Functional Descriptor: CDC specification version 1.10.
@@ -185,7 +185,7 @@ const fn build_cdc_configuration_descriptor(
 
     // CDC data interface 3: bulk OUT and bulk IN endpoints.
     push_bytes(&mut descriptor, &mut offset, &[
-        9, 0x04, 3, 0, 2, 0x0a, 0, 0, 0,
+        9, 0x04, 3, 0, 2, 0x0a, 0, 0, 9,
     ]);
 
     // Bulk OUT endpoint EP3; 512-byte maximum packet size at high speed.
@@ -227,12 +227,12 @@ const fn build_normal_configuration_descriptor() -> [u8; NORMAL_CONFIGURATION_DE
     // which reads the shared AUDIO_KHZ constant from the Rust application.
     // AudioControl function association: interfaces 2 (control) and 3 (streaming).
     push_bytes(&mut descriptor, &mut offset, &[
-        8, 0x0b, 2, 2, 1, 1, 0x20, 0,
+        8, 0x0b, 2, 2, 1, 1, 0x20, 10,
     ]);
 
     // AudioControl interface 2 and class-specific AC header (UAC2, category 7).
     push_bytes(&mut descriptor, &mut offset, &[
-        9, 0x04, 2, 0, 0, 1, 1, 0x20, 0,
+        9, 0x04, 2, 0, 0, 1, 1, 0x20, 11,
         9, 0x24, 1, 0, 2, 7, 60, 0, 0,
     ]);
 
@@ -258,8 +258,8 @@ const fn build_normal_configuration_descriptor() -> [u8; NORMAL_CONFIGURATION_DE
 
     // AudioStreaming interface 3: alternate 0 is idle; alternate 1 carries audio.
     push_bytes(&mut descriptor, &mut offset, &[
-        9, 0x04, 3, 0, 0, 1, 2, 0x20, 0,
-        9, 0x04, 3, 1, 1, 1, 2, 0x20, 0,
+        9, 0x04, 3, 0, 0, 1, 2, 0x20, 12,
+        9, 0x04, 3, 1, 1, 1, 2, 0x20, 12,
     ]);
 
     // AS General descriptor: terminal link 4, PCM format, two-channel stream.
@@ -289,19 +289,57 @@ static NORMAL_CONFIGURATION_DESCRIPTOR: UsbAligned<[u8; NORMAL_CONFIGURATION_DES
 
 static DEVICE_DESCRIPTOR: UsbAligned<[u8; 18]> = UsbAligned([
     18, 0x01, 0x10, 0x02, 0xef, 0x02, 0x01, 64,
-    0x09, 0x12, 0x71, 0x40, 0x10, 0x00, 0, 0, 0, 1,
+    0x09, 0x12, 0x71, 0x40, 0x10, 0x00, 1, 2, 0, 1,
 ]);
 
-// usb-device emitted an empty language list because no device-level strings
-// were configured. Preserve that exact two-byte string descriptor.
-static EMPTY_LANGUAGE_DESCRIPTOR: UsbAligned<[u16; 1]> = UsbAligned([0x0302]);
-static CAMERA_INTERFACE_STRING: UsbAligned<[u16; 22]> = UsbAligned([
-    0x032c,
-    b'X' as u16, b'C' as u16, b'o' as u16, b'r' as u16, b'e' as u16,
-    b'4' as u16, b'0' as u16, b'7' as u16, b'I' as u16, b' ' as u16,
-    b'N' as u16, b'V' as u16, b'1' as u16, b'2' as u16, b' ' as u16,
-    b'c' as u16, b'a' as u16, b'm' as u16, b'e' as u16, b'r' as u16, b'a' as u16,
-]);
+macro_rules! usb_string_descriptor {
+    ($name:ident, $text:literal) => {
+        static $name: UsbAligned<[u16; $text.len() + 1]> = {
+            const TEXT: &str = $text;
+            const LEN: usize = TEXT.len();
+
+            // USB string descriptors use a one-byte length field.
+            const _: () = assert!(TEXT.is_ascii());
+            const _: () = assert!(LEN <= 126);
+
+            const DESCRIPTOR: [u16; LEN + 1] = {
+                let mut descriptor = [0u16; LEN + 1];
+
+                // First word: descriptor length in low byte, type in high byte.
+                descriptor[0] = ((2 + LEN * 2) as u16) | (3 << 8);
+
+                let bytes = TEXT.as_bytes();
+                let mut i = 0;
+                while i < LEN {
+                    descriptor[i + 1] = bytes[i] as u16;
+                    i += 1;
+                }
+
+                descriptor
+            };
+
+            UsbAligned(DESCRIPTOR)
+        };
+    };
+}
+
+// String index 0 advertises US English (LANGID 0x0409).
+static LANGUAGE_DESCRIPTOR: UsbAligned<[u16; 2]> = UsbAligned([0x0304, 0x0409]);
+
+// Device identity.
+usb_string_descriptor!(MANUFACTURER_STRING, "XCore");
+usb_string_descriptor!(PRODUCT_STRING, "XCore407I");
+
+// Function and interface names.
+usb_string_descriptor!(UVC_FUNCTION_STRING, "XCore UVC camera");
+usb_string_descriptor!(UVC_CONTROL_STRING, "UVC camera control");
+usb_string_descriptor!(UVC_STREAMING_STRING, "NV12 video stream");
+usb_string_descriptor!(CDC_FUNCTION_STRING, "XCore CDC serial");
+usb_string_descriptor!(CDC_CONTROL_STRING, "CDC control");
+usb_string_descriptor!(CDC_DATA_STRING, "CDC data");
+usb_string_descriptor!(AUDIO_FUNCTION_STRING, "XCore audio");
+usb_string_descriptor!(AUDIO_CONTROL_STRING, "Audio control");
+usb_string_descriptor!(AUDIO_STREAMING_STRING, "Audio stream");
 
 // usb-device's BosWriter emits a BOS header plus a USB 2.0 Extension
 // capability with bmAttributes = 0.
@@ -359,8 +397,18 @@ pub extern "C" fn tud_descriptor_bos_cb() -> *const u8 {
 #[unsafe(no_mangle)]
 pub extern "C" fn tud_descriptor_string_cb(index: u8, _lang_id: u16) -> *const u16 {
     match index {
-        0 => EMPTY_LANGUAGE_DESCRIPTOR.0.as_ptr(),
-        4 => CAMERA_INTERFACE_STRING.0.as_ptr(),
+        0 => LANGUAGE_DESCRIPTOR.0.as_ptr(),
+        1 => MANUFACTURER_STRING.0.as_ptr(),
+        2 => PRODUCT_STRING.0.as_ptr(),
+        4 => UVC_FUNCTION_STRING.0.as_ptr(),
+        5 => UVC_CONTROL_STRING.0.as_ptr(),
+        6 => UVC_STREAMING_STRING.0.as_ptr(),
+        7 => CDC_FUNCTION_STRING.0.as_ptr(),
+        8 => CDC_CONTROL_STRING.0.as_ptr(),
+        9 => CDC_DATA_STRING.0.as_ptr(),
+        10 => AUDIO_FUNCTION_STRING.0.as_ptr(),
+        11 => AUDIO_CONTROL_STRING.0.as_ptr(),
+        12 => AUDIO_STREAMING_STRING.0.as_ptr(),
         _ => core::ptr::null(),
     }
 }
