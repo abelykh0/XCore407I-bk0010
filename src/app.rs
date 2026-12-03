@@ -787,7 +787,6 @@ pub fn run() -> ! {
             &mut browser_count,
             &mut browser_selected,
             &mut *browser_files,
-            service_file_browser_io,
         );
         if opening_browser {
             xcore407i_blinker::nand_fs::set_io_service_hook(None);
