@@ -8,7 +8,7 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_int;
 use core::slice;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use littlefs2::{
     consts::{U2048, U32},
