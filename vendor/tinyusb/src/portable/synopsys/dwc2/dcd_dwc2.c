@@ -793,7 +793,7 @@ bool dcd_edpt_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t* buffer, uint16_t to
   // STM32F407 OTG_HS internal DMA can access the 128 KiB SRAM window, but
   // not CCM RAM. Keep each individual DMA transfer within the application's
   // 4 KiB buffer budget and require a word-aligned SRAM buffer. The actual
-  // UVC transfer is 1024 x 3 = 3072 bytes; audio and EP0 are smaller.
+  // UVC transfer is 1024 x 2 = 2048 bytes; audio and EP0 are smaller.
   if (dma_device_enabled(DWC2_REG(rhport)) && total_bytes != 0) {
     const uintptr_t dma_addr = (uintptr_t) buffer;
     const uintptr_t sram_begin = 0x20000000u;

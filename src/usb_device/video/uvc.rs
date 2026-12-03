@@ -13,7 +13,7 @@ pub const CONTROL_INTERFACE: u8 = 0;
 pub const STREAMING_INTERFACE: u8 = 1;
 pub const ENDPOINT_IN: u8 = 0x81;
 pub const MAX_PACKET_SIZE: u16 = 1024;
-pub const ISO_PACKETS_PER_MICROFRAME: u8 = 3;
+pub const ISO_PACKETS_PER_MICROFRAME: u8 = 2;
 pub const VS_TOTAL_LENGTH: u16 = 77;
 pub const NV12_GUID: [u8; 16] = [
     0x4e, 0x56, 0x31, 0x32, 0x00, 0x00, 0x10, 0x00,
