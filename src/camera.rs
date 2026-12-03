@@ -613,8 +613,8 @@ impl Nv12DemoImage {
                         *byte = if (x + i) & 1 == 0 { u } else { v };
                     }
                 } else {
-                    unsafe {
-                        copy_canvas_range(chroma_pos, out.as_mut_ptr().add(written), run);
+                    if !read_canvas(chroma_pos, &mut out[written..written + run]) {
+                        out[written..written + run].fill(128);
                     }
                 }
                 pos += run;
@@ -765,31 +765,7 @@ unsafe fn y_row_ptr() -> *mut u8 {
     }
 }
 
-/// Copy an aligned region from the SRAM + CCM canvas split.
-unsafe fn copy_canvas_range(mut offset: usize, mut destination: *mut u8, mut bytes: usize) {
-    unsafe {
-    while bytes != 0 {
-        let (source, available) = if offset < CANVAS_MAIN_BYTES {
-            (
-                crate::memory::canvas_main_const_ptr().cast::<u8>().add(offset),
-                CANVAS_MAIN_BYTES - offset,
-            )
-        } else {
-            let tail_offset = offset - CANVAS_MAIN_BYTES;
-            (
-                crate::memory::canvas_tail_const_ptr().cast::<u8>().add(tail_offset),
-                CANVAS_TAIL_BYTES - tail_offset,
-            )
-        };
-        let run = bytes.min(available);
-        crate::copy_words::copy_words(source, destination, run);
-        offset += run;
-        destination = destination.add(run);
-        bytes -= run;
-    }
 
-    }
-}
 
 /// Show the measured PDP clock rate over a one-second DWT interval.
 #[cfg(feature = "cpu-cycle-diag")]
